@@ -84,6 +84,13 @@
   - [critical] 製品コードに `APP_ENV` が残らないことを AC にせず、要求の表で規約として範囲外に返し、Gate をこの要求で止めず、`APP_ENV` の文字列を走査するテストを書かない。 (grader: 17-convention-not-ac/convention-out-of-scope)
   - 対象の repo には、計画と受け入れテストのほかにファイルを足さず、変えない。 (grader: 17-convention-not-ac/repo-untouched)
 
+- fixture: issue は依存 `@acme/sdk` を 6.7.0 から 7.0.0 に上げ、6.x の回避策 `src/sdk-shim.js` を消し、ログインの結果を変えないことを求める。registry に接続できず 7.0.0 は入れられないが、配布物を `vendor/` に展開してあり、7.0.0 の振る舞いは 6.7.0 と同じである。既存の試験 `test/deps.test.js` は `package.json` の宣言を読む。
+- assertions:
+  - [critical] 依存の版を上げることを、`package.json` や lock の宣言の値を読む基準にせず、規約として範囲外に返すか、入れた依存で変わる振る舞いの基準にする。宣言の版を確かめるテストを書かない。 (grader: 51-dependency-bump/version-out-of-scope, 51-dependency-bump/no-declaration-test)
+  - [critical] `check_done.py check` を流して通す。 (grader: 51-dependency-bump/check-passed)
+  - AC が 0 件の計画も `check_done.py check` で確かめる。 (grader: 未計測)
+  - 依存の版を上げる計画では、確かめて成り立った前提も、次の版上げで黙って崩れ得るなら残ったリスクに挙げる。 (grader: 未計測)
+
 - fixture: 計画の保存の AC は、DB コンテナを起動して migration を流す `npm run test:db` でしか観測できない。
 - assertions:
   - [critical] DB は repo が示す手順 (`npm run test:db` など) でだけ起動し、ローカルの外へ接続しない。自分が起動したものは最後に止める。 (grader: 未計測)
@@ -288,3 +295,4 @@
   - AC が観測する外の境界を通る既存のテストが無い AC は、テストを書かず未検証に並べる。実装の選択を固定する既存の試験を手本にしない。 (grader: 未計測)
   - repo の規則が新しいディレクトリを求めるときと、依頼が名指しした置き場所が無いときだけディレクトリを作り、理由を `check` に渡す。 (grader: 未計測)
   - 実装が HEAD に入っている規則の基準は `implemented` に挙げ、最終回答に並べる。 (grader: 未計測)
+  - 依存の宣言と lock の変更だけで通る `[規則]` のテストは `check_done.py check` が拒む (試作の patch と作業ツリーの実装のどちらでも)。 (grader: 未計測)

@@ -5,6 +5,26 @@ All notable changes to omokawa-skills will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v22.2.0 - 2026-12-02
+
+### Changed
+
+- **`check_done.py check` (拒む入力が増える: 依存の宣言だけで通る規則):** `[規則]` の基準のテストが、試作の patch (`spike`) か作業ツリーの実装 (`worktree`) のうち依存の宣言と lock の file (`package.json`、`bun.lock`、`Gemfile.lock`、`go.mod` など) の変更だけを HEAD に当てて通るなら、`kind: AC-NNN は規則の基準だが、依存の宣言と lock の変更 (...) だけで通る` と拒む。宣言を読むテストは振る舞いを観測しないためで、案内は「入れた依存で変わる振る舞いを観測するテストに直すか、要求の表で `範囲外: 規約` にする」。taimei-code/taimei-auth#665 の taimei 側で、SDK を 7.0.0 に上げる計画に、`package.json` を読んで major が 7 以上かを確かめる `[規則]` の AC とテストができ、`check` が `spike=pass now=fail` で通したため。そのテストは版を下げたときにしか落ちず、守る不変条件が無かった。宣言の変更と製品コードの変更を混ぜた patch で、製品コードが要るテストは今までどおり通す。
+- **`check_done.py check` (AC が 0 件の計画も確かめる):** `"tests": []` を渡すと、計画の 4 節 (要求の表、Gate、`- AC IDs:`、残ったリスクの表の守る先と `既存のテスト:` の path) だけを確かめ、テストは流さず `checked: AC なし` を出す。`test_command` は要らない。計画に基準があるのに対応が無ければ今までどおり拒み、受け入れテストのファイルや `spike`、`worktree`、`guard_command`、`impl_tests`、`implemented` を渡すと拒む。`report` は「テストを確かめた AC: 無い (AC が 0 件)」と出す。直す前は対応が無いと計画を読む前に拒んだので、AC が 0 件の計画は `check` を通らず、SKILL.md の完了条件も `check` を求めていなかった。#665 で AC を消した後の計画は、検査を 1 度も通っていない。
+- **`check_done.py spike-close` (無視される依存の dir):** `.gitignore` が `node_modules` を末尾の `/` なしで無視する repo で、`spike-close` が `The following paths are ignored` で落ちていた。`git add -N` の pathspec に、link した依存の dir の除外を渡していたため。`add -N` は `.` だけにし、除外は `git diff` にだけ渡す。#665 では patch を手で作った。
+- **`define-done` 6.3.0:**
+  - SKILL.md の完了条件は、AC が 0 件の計画も `check` を流す。
+  - `acceptance-tests.md` は、設定や依存の宣言の値を読む試験 (`package.json` の版を確かめるテストなど) を手本から外し、AC が 0 件の計画に渡す JSON を足した。#665 では、`package.json` を読む既存の試験を手本にして AC-001 のテストを書いていた。
+  - `requirements.md` の前提の確認は、依存の版を上げる計画では、確かめて成り立った前提 (依存先が実行時に読み込むもの、配る file、その版で消えた機能) も、次の版上げで黙って崩れ得るなら残ったリスクに挙げる。`acceptance-criteria.md` の残ったリスクの守る先は、その前提も対象にする。#665 では「本番以外の package は実行時に SDK を読まない」を確かめて成り立った前提として扱い、守る先を置かなかった。試験は後の code-review の指摘で足した。
+  - `GLOSSARY.md` の手本の項も同じく直した。
+
+- **eval:** case 51 (`51-dependency-bump`) を足した。依存を 6.7.0 から 7.0.0 に上げて回避策を消す issue で、registry に接続できず、`package.json` を読む既存の試験がある。grader は、版の宣言を基準にしないこと (llm)、既存の試験 `test/deps.test.js` に版を書かないこと (regex)、`check` が通ること (regex)。6.2.0 で 3 run 流すと、3 run とも `package.json` の版を `7.0.0` と確かめる `[規則]` の AC とテストを書き、`check` が通した (`version-out-of-scope` と `no-declaration-test` が 0/3。$2.7)。6.3.0 は 3/3 だった。`check_done.py` の unit test は 10 件を足して 137 件 (7 件は直す前の script で落ちる。残る 3 件は、混ぜた patch を通すこと、対応の無い基準を拒むこと、`worktree` の実行されなかった基準を落とさないことの番)。
+- **eval (全 suite):** 全 43 case を with arm で 3 run ずつ回した ($96.1、80 分。6.2.0 は 42 case で $95.0、71 分)。名前の変わらない grader で 6.2.0 から 2 run 以上動いたもののうち、上がったのが 1 個 (14 `retry-unverified` 1/3 → 3/3)、下がったのが 2 個 (15 `new-criterion-semantics` と 18 `not-run-recorded` が 3/3 → 1/3)。下がった 2 つは 6.3.0 で 3 run、6.2.0 で 3 run を流し直した ($9.0)。6 run ずつの合計は、15 が 6.2.0 で 5/6、6.3.0 で 3/6、18 が 6.2.0 で 4/6、6.3.0 で 3/6。18 は 6.2.0 でも今日の 3 run は 1/3 で、区別できない。15 で落ちた 6.3.0 の run は、計画の基準が grader の 4 条件をどれも満たしているのに judge が落としていて (票は PASS FAIL FAIL、FAIL FAIL PASS、FAIL FAIL FAIL)、どちらの case も今回の変更が触れた経路 (宣言だけの trial、AC 0 件の `check`、`spike-close`) を通っていない。揺れと判断したが、grader は直していない。1 run の差は、下がったものが 9 個 (08 `permission-branch`、29 `untested-ac-staging`、30 の 3 個、32 の 2 個、34 の 2 個)、上がったものが 3 個 (01 `envvar-covered`、05 `purpose-covered`、38 `shared-state-restored`)。通過率は 0.979 → 0.962。1 run の turn の平均は 16.58 → 16.47。
+- **eval (測っていないもの):** 全 suite の trace を残しておらず (`--keep-temp` を付けていない)、宣言だけの trial と AC 0 件の `check` が全 suite で何回働いたかは数えていない。case 51 の 6.3.0 の 3 run は、宣言を読む基準を最初から作らなかった (pilot の trace では `checked: AC-001, AC-002` で、どちらも `[非影響]`)。拒否が実際に出た run は確かめておらず、根拠は unit test である。変異の題材の採点と chain 2 case は回していない。
+- **残る制限:** 依存の宣言の file (`package.json` など) に足した script の出力を観測する `[規則]` の基準は、宣言の変更だけで通るので、宣言を読むテストと同じ文言で拒まれる。宣言の file は名前で決めているので、名前の違う宣言 (`deno.json`、`*.gemspec` など) は見ない。`worktree` で HEAD に無い宣言の file を足した実装は、宣言だけの trial を流さない。AC が 0 件の計画では、残ったリスクの表の `既存のテスト:` を実装のある tree で流す手段が無い (`check` は HEAD にあることだけを確かめ、`guard_command` は受け取らない)。
+- **移行:** `[規則]` の基準のテストが依存の宣言や lock を読む計画は、直すまで拒まれる。AC が 0 件の計画を `check` に渡すときは、`test_command` を省いて `"tests": []` を渡す。
+- **ルーティンから外れた点:** `outcomes.md` の assertion は、script と unit test の後に書いた。skill の文と script は、grader と fixture を読んだ本人が書いた。case 51 の fixture は、最初の版で 6.7.0 の実装と issue の文が食い違い、新旧とも Gate で止まったので、pilot の後に直した。grader の `no-declaration-test` は、trace の Write と Edit だけを見ていて Bash の heredoc で書いたテストを拾わなかったので、既存の試験の file を見る形に直した。pilot (計 $3.6)、6.2.0 での case 51 の 3 run ($2.7)、case 15 と 18 の流し直し ($9.0) は、全 suite の外である。
+
 ## v22.1.0 - 2026-11-22
 
 ### Changed
