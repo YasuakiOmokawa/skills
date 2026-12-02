@@ -1267,6 +1267,110 @@ class CheckCommandTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertNotIn("対応する AC が無い", out)
 
+    MANIFEST_TEST = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { readFileSync } from 'node:fs';\ntest('f returns 1', () => {\n  const { dependencies } = JSON.parse(readFileSync('package.json', 'utf8'));\n  assert.ok(Number(dependencies.dep.split('.')[0]) >= 2);\n});\n"
+
+    def pin_dependency(self, version):
+        self.repo.write("package.json", f'{{"type": "module", "dependencies": {{"dep": "{version}"}}}}\n')
+
+    def spike_patch_of(self, edit):
+        edit()
+        diff = subprocess.run(["git", "-C", str(self.root), "diff", "--", "package.json", "src"], capture_output=True, text=True, check=True).stdout
+        self.repo.git("checkout", "--", "package.json", "src")
+        path = Path(self.tmp.name) / "spike.patch"
+        path.write_text(diff, encoding="utf-8")
+        return str(path)
+
+    def test_check_refuses_a_rule_test_that_passes_with_only_the_dependency_manifest_of_the_spike(self):
+        self.pin_dependency("1.0.0")
+        self.repo.commit("dep", "package.json")
+        self.repo.write("test/a.rule.test.js", self.MANIFEST_TEST)
+        patch = self.spike_patch_of(lambda: (self.pin_dependency("2.0.0"), self.repo.write("src/a.js", "export const f = () => 1;\n")))
+        code, out = self.check(spike=patch)
+        self.assertEqual(code, 1)
+        self.assertIn("kind: AC-001 は規則の基準だが、依存の宣言と lock の変更 (package.json) だけで通る", out)
+        self.assertEqual(json.loads((self.root / "package.json").read_text())["dependencies"]["dep"], "1.0.0")
+        self.assertEqual((self.root / "src/a.js").read_text(), "export const f = () => 0;\n")
+
+    def test_check_accepts_a_rule_test_that_needs_the_code_of_a_spike_that_also_bumps_a_dependency(self):
+        self.pin_dependency("1.0.0")
+        self.repo.commit("dep", "package.json")
+        patch = self.spike_patch_of(lambda: (self.pin_dependency("2.0.0"), self.repo.write("src/a.js", "export const f = () => 1;\n")))
+        code, out = self.check(spike=patch)
+        self.assertEqual(code, 0, out)
+        self.assertIn("AC-001: rule spike=pass now=fail", out)
+
+    def test_worktree_refuses_a_rule_test_that_passes_with_only_the_dependency_manifest_of_the_working_tree(self):
+        self.pin_dependency("1.0.0")
+        self.repo.commit("dep", "package.json")
+        self.repo.write("test/a.rule.test.js", self.MANIFEST_TEST)
+        self.pin_dependency("2.0.0")
+        self.implement_in_the_working_tree()
+        code, out = self.check(worktree=True)
+        self.assertEqual(code, 1)
+        self.assertIn("kind: AC-001 は規則の基準だが、依存の宣言と lock の変更 (package.json) だけで通る", out)
+        self.assertEqual(json.loads((self.root / "package.json").read_text())["dependencies"]["dep"], "2.0.0")
+        self.assertEqual(self.stash_list(), [])
+
+    NO_CRITERIA_PLAN = plan_text([], ids="なし", rows=["| R-1 | 範囲外: 規約として enforce-conventions で担保する |"])
+
+    def test_check_verifies_a_plan_without_criteria_and_runs_no_tests(self):
+        self.repo.write("plan.md", self.NO_CRITERIA_PLAN)
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": []}))
+        self.assertEqual(code, 0, out)
+        self.assertIn("checked: AC なし", out)
+        code, answer = run("report", str(self.root))
+        self.assertEqual(code, 0, answer)
+        self.assertIn("AC: 規則 0 件、非影響 0 件", answer)
+        self.assertIn("テストを確かめた AC: 無い (AC が 0 件)", answer)
+
+    def test_check_without_criteria_still_verifies_the_plan(self):
+        self.repo.write("plan.md", self.NO_CRITERIA_PLAN.replace("| R-1 | 範囲外", "| R-1 | 対応無し"))
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": []}))
+        self.assertEqual(code, 1)
+        self.assertIn("plan: 要求の表の R-1 の行が、対応する AC でも", out)
+
+    def test_check_without_criteria_refuses_keys_it_would_ignore(self):
+        self.repo.write("plan.md", self.NO_CRITERIA_PLAN)
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": [], "worktree": True}))
+        self.assertEqual(code, 1)
+        self.assertIn("spec: AC が 0 件の計画には worktree を渡さない", out)
+
+    def test_check_without_criteria_refuses_an_existing_test_guard_missing_at_head(self):
+        self.repo.write("plan.md", self.NO_CRITERIA_PLAN + "\n### 残ったリスク\n\n| リスク | 守る先 |\n|---|---|\n| 次の版上げで実行時の import が戻る | 既存のテスト: test/none.test.js |\n")
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": []}))
+        self.assertEqual(code, 1)
+        self.assertIn("guard: 残ったリスクの表の「次の版上げで実行時の import が戻る」の守る先の既存のテストが HEAD に無い", out)
+
+    def test_worktree_keeps_a_missing_criterion_when_the_dependency_manifest_changed(self):
+        self.pin_dependency("1.0.0")
+        self.repo.commit("dep", "package.json")
+        self.repo.write("test/a.keep.test.js", "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { one } from '../src/one.js';\ntest('g keeps its text', () => assert.equal(one, 1));\n")
+        self.pin_dependency("2.0.0")
+        self.write_implementation_in_tree()
+        code, out = self.check(worktree=True)
+        self.assertEqual(code, 1)
+        self.assertIn("missing: AC-002 のテストが実行されなかった", out)
+        self.assertEqual(self.stash_list(), [])
+
+    def test_check_refuses_no_tests_for_a_plan_with_criteria(self):
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": []}))
+        self.assertEqual(code, 1)
+        self.assertIn("tests: AC とテストの対応が無い", out)
+
+    def test_spike_close_writes_a_patch_when_dependency_dirs_are_ignored_without_a_trailing_slash(self):
+        self.repo.write(".gitignore", "node_modules\n")
+        self.repo.commit("ignore", ".gitignore")
+        self.repo.write("node_modules/dep/index.js", "export const dep = 1;\n")
+        work = self.open_spike("test/a.rule.test.js", "test/harness/app.js")
+        self.addCleanup(shutil.rmtree, work.parent, True)
+        (work / "src/a.js").write_text("export const f = () => 1;\n")
+        code, out = run("spike-close", str(self.root), str(work))
+        self.assertEqual(code, 0, out)
+        text = Path(out.split("spike: ")[1].splitlines()[0]).read_text()
+        self.assertIn("src/a.js", text)
+        self.assertNotIn("node_modules", text)
+        self.assertNotIn("test/", text)
+
 
 RSPEC_HARNESS = "require_relative '../../../lib/a'\n"
 RSPEC_RULE = "require 'rspec'\nrequire_relative 'harness/app'\nRSpec.describe 'f' do\n  it 'returns 1' do\n    expect(F.call).to eq(1)\n  end\nend\n"

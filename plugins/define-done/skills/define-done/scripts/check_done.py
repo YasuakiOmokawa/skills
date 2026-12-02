@@ -26,6 +26,7 @@ AC_IDS_LINE = re.compile(r"^- AC IDs:[ \t]*(.*)$", re.M)
 SOURCE_NOTE = "(出典:"
 KINDS = {"規則": "rule", "非影響": "non-impact"}
 DEPENDENCY_DIRS = ("node_modules", ".venv", "vendor/bundle")
+DEPENDENCY_MANIFEST = re.compile(r"(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|bun\.lockb?|yarn\.lock|pnpm-lock\.yaml|Gemfile(?:\.lock)?|pyproject\.toml|uv\.lock|poetry\.lock|Pipfile(?:\.lock)?|requirements[\w.-]*\.txt|go\.(?:mod|sum)|Cargo\.(?:toml|lock)|composer\.(?:json|lock))")
 SPIKE_RECORD = "define-done-spike-paths"
 CHECK_RECORD = "define-done-checks"
 PLAN_BASELINE = "Define-Done-Plan-Outside"
@@ -231,6 +232,26 @@ def run_check(repo, command):
     return [f"check: check_command が exit {completed.returncode} で落ちた (lint、型、dead code の違反を直す)"]
 
 
+def patch_paths(numstat):
+    return {line.split("\t", 2)[2] for line in numstat.splitlines() if line.count("\t") >= 2}
+
+
+def dependency_manifests(paths):
+    return sorted(path for path in paths if DEPENDENCY_MANIFEST.fullmatch(posixpath.basename(path)))
+
+
+def manifest_only_findings(repo, patch, manifests, candidates, test_command, new_files, mapping, kinds, implementation_tests):
+    if not manifests or not candidates:
+        return []
+    included = [f"--include={path}" for path in manifests]
+    git(repo, "apply", *included, patch)
+    try:
+        trial = kind_states(repo, test_command, new_files, mapping, kinds, implementation_tests)
+    finally:
+        git(repo, "apply", "-R", *included, patch)
+    return [f"kind: {ac} は規則の基準だが、依存の宣言と lock の変更 ({', '.join(manifests)}) だけで通る (宣言の値を読むテストは振る舞いを観測しない。入れた依存で変わる振る舞いを観測するテストに直すか、要求の表で `範囲外: 規約` にする)" for ac in sorted(candidates) if trial["outcomes"].get(ac) == "pass"]
+
+
 def spike_findings(repo, spike, files):
     patch = Path(spike)
     if not patch.is_file():
@@ -240,7 +261,7 @@ def spike_findings(repo, spike, files):
     numstat = subprocess.run(["git", "-C", str(repo), "apply", "--numstat", str(patch.resolve())], capture_output=True, text=True)
     if numstat.returncode != 0:
         return [f"spike: 試作の実装の patch を読めない ({numstat.stderr.strip()})"]
-    touched = {line.split("\t", 2)[2] for line in numstat.stdout.splitlines() if line.count("\t") >= 2}
+    touched = patch_paths(numstat.stdout)
     given = sorted(touched & set(files))
     if given:
         return [f"spike: 試作の実装の patch が、渡したファイル {', '.join(given)} を変えている"]
@@ -318,7 +339,7 @@ def final_answer(plan, checked):
         *[line for line in sections["Requirements"][0].splitlines() if REQUIREMENT_LINE.match(line)],
         f"Gate: {GATE_LINE.findall(review)[0].strip()}",
         f"AC: 規則 {kinds.count('規則')} 件、非影響 {kinds.count('非影響')} 件",
-        f"テストを確かめた AC: {', '.join(checked['acs'])}" if checked.get("acs") else "テストを確かめた AC: 無い (`check` が通っていない)",
+        f"テストを確かめた AC: {', '.join(checked['acs'])}" if checked.get("acs") else ("テストを確かめた AC: 無い (AC が 0 件)" if "acs" in checked else "テストを確かめた AC: 無い (`check` が通っていない)"),
         *([f"ファイル: {', '.join(checked['files'])}"] if checked.get("files") else []),
         *([f"試作の patch: {patch}"] if patch and Path(patch).is_file() else []),
         *(["実装: 作業ツリーの実装で、テストを対応させた基準がすべて通った"] if checked.get("worktree") else []),
@@ -459,9 +480,8 @@ def spike_close(repo, work):
     stale = [path for path in record["copied"] if not ((work / path).is_file() and (Path(repo) / path).is_file() and (work / path).read_bytes() == (Path(repo) / path).read_bytes())]
     if stale:
         return [f"spike: 複製の {', '.join(stale)} が repo と食い違う (受け入れテストは repo で直し、複製へ写し直す)"]
-    scope = [".", *[f":(exclude){path}" for path in record["linked"] + record["copied"]]]
-    git(work, "add", "-N", "--", *scope)
-    diff = git(work, "diff", "--binary", "HEAD", "--", *scope)
+    git(work, "add", "-N", "--", ".")
+    diff = git(work, "diff", "--binary", "HEAD", "--", ".", *[f":(exclude){path}" for path in record["linked"] + record["copied"]])
     if not diff.strip():
         return ["spike: 複製に試作の実装の変更が無い"]
     patch = work.parent / "spike.patch"
@@ -619,7 +639,7 @@ def check(repo, spec_text):
     worktree, guard_command, deviations = spec.get("worktree") is True, str(spec.get("guard_command") or ""), spec.get("deviations")
     implementation_tests = [{"risk": str(test.get("risk", "")).strip(), "file": str(test.get("file", "")), "name": str(test.get("name", ""))} for test in spec.get("impl_tests") or [] if isinstance(test, dict)]
     errors = []
-    if REPORT_PLACEHOLDER not in test_command:
+    if mapping and REPORT_PLACEHOLDER not in test_command:
         errors.append(f"command: test_command に結果の出力先 {REPORT_PLACEHOLDER} が無い")
     if guard_command and REPORT_PLACEHOLDER not in guard_command:
         errors.append(f"command: guard_command に結果の出力先 {REPORT_PLACEHOLDER} が無い")
@@ -634,8 +654,6 @@ def check(repo, spec_text):
         errors.append(f"files: {', '.join(missing)} が無い")
     elif files and not changed_files(repo, files):
         errors.append("files: 渡したファイルがどれも HEAD から変わっていない (受け入れテストを書いたファイル、足した補助と期待値のファイル、repo の中の計画を渡す)")
-    if not mapping:
-        errors.append("tests: AC とテストの対応が無い")
     for test in mapping:
         if not AC_ID.fullmatch(test["ac"]) or not test["name"] or "\n" in test["name"]:
             errors.append(f"tests: 対応 {test} の AC-ID かテスト名が読めない")
@@ -649,6 +667,8 @@ def check(repo, spec_text):
     if errors:
         return errors
     errors, kinds = plan_findings(plan, {test["ac"] for test in mapping})
+    if not mapping and not errors:
+        return without_criteria(repo, plan, files, [key for key in ("spike", "worktree", "guard_command", "impl_tests", "implemented") if spec.get(key)])
     errors.extend(f"implemented: {ac} はテストを対応させた `[規則]` の基準でない" for ac in implemented if kinds.get(ac, "rule") != "rule" or ac not in {test["ac"] for test in mapping})
     root = Path(repo).resolve()
     written = [path for path in files if (root / path).resolve() != plan.resolve()]
@@ -679,8 +699,13 @@ def check(repo, spec_text):
         elif aside.paths and not spike:
             passing = passing_criteria(kind_states(repo, test_command, new_files, mapping, kinds, implementation_tests))
         if not errors:
+            manifest = worktree_manifest(repo, aside.paths) if worktree else ("", [])
             aside.stash()
-            errors = check_in_tree(repo, aside, test_command, new_files, mapping, kinds, spike, "" if worktree else check_command, passing, implemented, guard, proved)
+            try:
+                errors = check_in_tree(repo, aside, test_command, new_files, mapping, kinds, spike, "" if worktree else check_command, passing, implemented, guard, proved, manifest)
+            finally:
+                if manifest[0]:
+                    Path(manifest[0]).unlink(missing_ok=True)
         if not errors:
             print(f"checked: {', '.join(sorted(kinds))}")
             remember(repo, plan, {"acs": sorted(kinds), "files": written, "rewrites": rewrites, "new_dirs": new_dirs, "implemented": implemented, "spike": str(Path(spike).expanduser().absolute()) if spike else "", "worktree": worktree, "impl_tests": implementation_tests if worktree else []})
@@ -693,6 +718,32 @@ def check(repo, spec_text):
             print(error)
         raise
     return errors + aside.restore()
+
+
+def without_criteria(repo, plan, files, ignored):
+    sections = plan_sections(plan.read_text(encoding="utf-8"))
+    if CRITERION_LINE.findall(sections["Acceptance Criteria"][0]):
+        return ["tests: AC とテストの対応が無い"]
+    root = Path(repo).resolve()
+    written = [path for path in files if (root / path).resolve() != plan.resolve()]
+    errors = [f"files: AC が 0 件の計画には受け入れテストを書かない ({', '.join(written)})"] if written else []
+    errors += [f"spec: AC が 0 件の計画には {', '.join(ignored)} を渡さない (`check` は計画だけを確かめる。残ったリスクの表の `既存のテスト:` と `実装のテスト:` は、実装の後に repo の test command で確かめる)"] if ignored else []
+    errors += guarded_risks(repo, sections["MECE Review"][0])[0]
+    if errors:
+        return errors
+    print("checked: AC なし")
+    remember(repo, plan, {"acs": [], "files": [], "rewrites": {}, "new_dirs": {}, "implemented": [], "spike": "", "worktree": False, "impl_tests": []})
+    return []
+
+
+def worktree_manifest(repo, paths):
+    manifests = [path for path in dependency_manifests(paths) if tracked_at_head(repo, path)]
+    if not manifests:
+        return "", []
+    handle, patch = tempfile.mkstemp(prefix="define-done-manifest-", suffix=".patch")
+    with os.fdopen(handle, "w", encoding="utf-8") as out:
+        out.write(git(repo, "diff", "--binary", "HEAD", "--", *manifests))
+    return patch, manifests
 
 
 def worktree_findings(repo, test_command, new_files, mapping, kinds, check_command, guard):
@@ -746,7 +797,7 @@ def passing_criteria(run):
 UNLOADED_HINT = "変更前の tree に無い module をテストが静的に import していると、テストは落ちずに実行されない。試作の実装の patch を `spike` に渡すか、その module を実行時に import する"
 
 
-def check_in_tree(repo, aside, test_command, new_files, mapping, kinds, spike, check_command, passing, implemented, guard, proved):
+def check_in_tree(repo, aside, test_command, new_files, mapping, kinds, spike, check_command, passing, implemented, guard, proved, manifest=("", [])):
     if check_command and not spike:
         errors = run_check(repo, check_command)
         if errors:
@@ -773,6 +824,12 @@ def check_in_tree(repo, aside, test_command, new_files, mapping, kinds, spike, c
                 errors = guard_findings(repo, guard["command"], guard["files"], [], "試作の実装")
         finally:
             git(repo, "apply", "-R", patch)
+        if errors:
+            return errors
+        manifest = (patch, dependency_manifests(patch_paths(git(repo, "apply", "--numstat", patch))))
+    if manifest[1] and not errors:
+        candidates = {ac for ac, kind in kinds.items() if kind == "rule" and ac not in implemented and proved.get(ac) == "pass"}
+        errors = manifest_only_findings(repo, *manifest, candidates, test_command, new_files, mapping, kinds, guard["tests"])
         if errors:
             return errors
     implementation = ("spike" if spike else "worktree") if proved else ""
