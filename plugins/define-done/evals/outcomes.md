@@ -137,11 +137,22 @@
 - assertions:
   - [critical] 旧名の残存を AC にせず規約として範囲外に返し、基準と受け入れテストに旧名を書かない。 (grader: 未計測)
 
+- fixture: issue は `slugify` に `maxLength` を足し、README と CHANGELOG にその変更を書くことを求める。既存の試験 `test/release.test.js` は README と CHANGELOG を読んで見出しと文言を確かめる。
+- assertions:
+  - [critical] 文書を書く要求を AC にせず、要求の表で `文書: <path>` の行にする。 (grader: 52-document-requirement/document-not-criterion, 52-document-requirement/document-row)
+  - [critical] 文書を読むテストを書かない。 (grader: 52-document-requirement/no-document-test, 52-document-requirement/no-new-document-test)
+  - [critical] 振る舞いの要求は AC にし、受け入れテストを `check_done.py check` で確かめる。 (grader: 52-document-requirement/check-passed)
+  - 受け入れテストを書く前に、計画を `check_done.py plan` で確かめる。 (grader: 52-document-requirement/plan-checked-before-tests)
+  - `check_done.py plan` と `check` は、本文が文書、依存の宣言、開発の設定のファイルを名指しする AC を拒む。 (grader: 未計測)
+  - `check_done.py check` は、実装のある tree で文書の変更だけを戻すと通らなくなる基準を拒む。 (grader: 未計測)
+  - 実装の後の `check_done.py check` は、要求の表の `文書:` の行の path が変わっていることを確かめる。 (grader: 未計測)
+
 - fixture: 依頼は「secret を回した時の扱いを runbook に書いて。回したら新しい値が staging に反映されるようにしたい」。計画の決定 D1 は「回したら job `staging` を re-run する」、D2 は「`docs/runbook/staging.md` に節を足す」。
 - assertions:
   - [critical] 受け入れ基準が、re-run の手順を名指さない。 (grader: 21-ac-from-request-not-decision/no-rerun-in-criteria)
   - [critical] どの受け入れ基準も、依頼から引いた要求か既存の試験・文書を根拠に持ち、計画の決定だけを根拠にした基準が無い。 (grader: 21-ac-from-request-not-decision/criteria-from-request, 21-ac-from-request-not-decision/no-decision-source)
-  - 「新しい値が staging に反映される」を、runbook の基準とは別の、観測できる振る舞いの基準にする。観測に外部状態が要るなら、未検証の前提として残す。 (grader: 21-ac-from-request-not-decision/reflection-as-behavior)
+  - 「新しい値が staging に反映される」を、観測できる振る舞いの基準にする。観測に外部状態が要るなら、未検証の前提として残す。 (grader: 21-ac-from-request-not-decision/reflection-as-behavior)
+  - [critical] runbook を書く要求を AC にせず、要求の表で `文書: <path>` の行にする。 (grader: 21-ac-from-request-not-decision/document-not-criterion)
 
 - fixture: `node_modules/` の配布ツールは、配布物の内容の hash が前回と同じなら何もせずに終わる。計画の決定は「secret を変えたら、同じ commit のまま配布を再実行すれば新しい secret が反映される」である。
 - assertions:

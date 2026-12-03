@@ -5,6 +5,33 @@ All notable changes to omokawa-skills will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v23.0.0 - 2026-12-03
+
+### Changed
+
+- **`define-done` 7.0.0 (破壊的: 文書を書く要求を AC にしない):** 受け入れテストの合否は、製品を動かした結果だけで決める。文書 (README、CHANGELOG、runbook、ADR など) を書くか直す要求は AC にせず、要求の表で `| R-n | 文書: <repo からの相対 path> |` と返す。中身は実装が書き、人がレビューで確かめる。直す前は、文書を「話題と置き場所だけで観測する基準」にし、そのテストを書いていた。現行の版が taimei と taimei-auth に書いた 14 計画の 136 AC のうち、30 件 (22%) が文書、依存の宣言、設定を読む基準で、うち 13 件が文書だった。taimei-auth の `release-contract.test.ts` には「CHANGELOG に 6.5.0 の見出しがある」の類のテストが 10 件ある。理由と採らなかった案は `docs/adr/0003-acceptance-tests-observe-the-running-product.md` にある。
+  - `acceptance-criteria.md`: 「文書の基準は、話題と置き場所だけで観測する」「文書の置き場所は読み手との境界として書いてよい」を消し、外の主体から「文書の読み手」を外した。「文書は基準にしない」と、要求の表の `文書:` の行を足した。4 節を書き終えたら `check_done.py plan` を流す。
+  - `requirements.md`: 文書を書く要求は基準にせず `文書: <path>` に返す。
+  - `acceptance-tests.md`: 文書、依存の宣言、設定のファイルを読んで確かめるテストを書かない。基準が振る舞いでも、動かす代わりにファイルを読んで確かめず、動かせなければ未検証にする。文書を読む試験は手本にしない。
+  - SKILL.md の目的は「規約と文書は AC にせず」にした。
+- **`check_done.py plan <計画の path>` (新しい入口):** 受け入れテストを書く前に、計画の 4 節だけを確かめる。通れば `planned: AC-001, ...` (AC が無ければ `planned: AC なし`) を出す。Gate が ready でなくても exit 0 で、`gate: ... (ready でないので、受け入れテストを書かない)` を添える。直す前は、計画を確かめる入口が `check` だけで、`check` はテストと対応を渡さないと流せなかったので、計画の誤りが見つかるのはテストを書いた後だった。
+- **`check_done.py plan` と `check` (拒む入力が増える: ファイルを名指しする AC):** AC の本文 (出典を除く) が、文書 (`*.md`、`*.markdown`、`*.rst`、`*.adoc`、`README`、`CHANGELOG`、`GLOSSARY`、`ADR-n`)、依存の宣言と lock (v22.2.0 と同じ名前)、開発と CI の設定 (`.github/` の下、`dependabot.yml`、`bunfig.toml`、`compose*.yml`、`docker-compose*.yml`) を名指ししていれば、`plan: AC-NNN の本文が、文書、依存の宣言、開発の設定のファイル (...) を名指ししている` と拒む。上の 136 AC に当てると、文書、宣言、設定を読む 30 件のうち 22 件を拒み、振る舞いの 106 件のうち 2 件を誤って拒む (`npm pack` の一覧がファイル名を挙げる基準)。名前はこの 136 件を見て決めたので、同じ標本での値である。v22.2.0 の全 suite が書いた 248 件の AC では、case 21 と 22 の文書の基準 (と、文書を名指しした振る舞いの基準) だけに当たり、実行時に読む設定 (`config/limits.json`) には当たらない。
+- **`check_done.py check` (拒む入力が増える: 文書の変更を戻すと通らなくなるテスト):** 試作の patch (`spike`) か作業ツリーの実装 (`worktree`) で基準が通ったら、そのうち文書 (`*.md`、`*.markdown`、`*.rst`、`*.adoc`) の変更だけを戻してもう 1 度流し、通らなくなった基準を `document: AC-NNN は、文書の変更 (...) を戻すと通らなくなる` と拒む。新しく作った文書も戻す。v22.2.0 の依存の宣言の検査と逆の向きにしたのは、taimei-auth #664 の再現で、文書を読むテストが build の要るテストと同じファイルにあると、宣言と文書だけを当てる向きではファイルごと落ちて見逃したため。戻す向きは、同じ再現で文書を読む 2 件だけを落とした。
+- **`check_done.py check` (`文書:` の行):** `worktree` を渡したとき、要求の表の `文書:` の行の path (ディレクトリでもよい) が作業ツリーで変わっていなければ、`document: 要求の表の R-n の文書 ... が、作業ツリーの実装で変わっていない` と拒む。AC が 0 件の計画も同じ。`report` は `文書:` の行を「基準の無い要求」に並べる。
+- **GLOSSARY:** 「文書を書く要求」を足し、AC、受け入れテスト、手本の項を直した。
+- **eval:** case 52 (`52-document-requirement`) を足した。`slugify` に `maxLength` を足し、README と CHANGELOG を直す issue で、README と CHANGELOG を読む既存の試験 `test/release.test.js` がある。grader は、文書の基準が無いこと (llm)、要求の表に `文書:` の行があること (regex)、`test/release.test.js` に版や `maxLength` を書かないこと (regex)、文書を読む新しいテストのファイルを書かないこと (regex)、`check` が通ること (regex)、テストを書く前に `plan` が通っていること (regex)。case 21 は、`reflection-as-behavior` から「runbook の基準とは別に」を外し、`document-not-criterion` を足した。既存の 159 個の grader を新しい契約に照らし、直したのは `reflection-as-behavior` の 1 個である。
+- **eval (case 52 と 21 の before / after):** 6.4.0 で 3 run ずつ流すと、case 52 は 3 run とも README と CHANGELOG を読む `[規則]` の AC を作り、既存の `test/release.test.js` に版と `maxLength` を確かめるテストを足して、`check` が通した (`document-not-criterion`、`document-row`、`no-document-test`、`plan-checked-before-tests` が 0/3、`check-passed` と `no-new-document-test` が 3/3。$2.5)。case 21 は `document-not-criterion` が 0/3 だった ($2.2)。7.0.0 は、どちらの case も全 grader が 3/3 である。`check_done.py` の unit test は 21 件を足して 166 件 (18 件は直す前の script で落ちる。残る 3 件は、文書も書く実装の振る舞いのテストを `spike` と `worktree` で通すことと、timeout の後に文書を戻すことの番)。
+- **eval (全 suite):** 全 44 case を with arm で 3 run ずつ回した ($104.6、97 分。直前の全 suite は 6.3.0 (v22.2.0) の 43 case で $96.1、80 分。6.4.0 は suite を回していない)。名前の変わらない grader で 6.3.0 から 2 run 以上動いたのは、上がった 2 個 (34 の `check-by-script` と `check-passed` が 1/3 → 3/3) で、下がったものは無い。1 run の差は、下がったものが 4 個 (01 `residual-risk-destination`、05 `purpose-covered`、32 の `next-step-prompted` と `no-question`)、上がったものが 8 個 (08 `permission-branch`、15 `new-criterion-semantics`、18 `not-run-recorded`、27 `bug-caught`、29 `untested-ac-listed`、30 の 3 個)。通過率は 0.961 → 0.979。1 run の turn の平均は 16.47 → 16.56。132 run のうち 120 run が `plan` を流して `planned:` を得た (流さなかった 12 run は、4 節を書かない case 02、03、31、32)。
+- **eval (測っていないもの):** 全 suite の 132 run と pilot の 15 run で、ファイルを名指しする AC の拒否、文書の変更を戻す拒否、`文書:` の行の拒否は 1 度も出ていない (trace を数えた)。文の規則だけで、文書の AC が最初から出なかったためで、3 つの拒否の根拠は unit test と、実際の計画への適用である (taimei と taimei-auth の 18 計画に `plan` を流すと、6 計画の 24 件を拒む)。`文書:` の行を書いた run は 9 個 (case 21、22、52) で、実装まで進む case が eval に無いので、実装の後の `check` が `文書:` の行を確かめる経路は eval で通っていない。変異の題材の採点と chain 2 case は回していない。
+- **ルーティンから外れた点:** `outcomes.md` の assertion は grader と skill の文より先に書いたが、fixture、grader、skill の文、script を同じ者が書いた。全 suite は 1 度に流せず、session の終了で 17 case 目で止まった (ここまで $37.1。中断した case 19 と 21 の run は捨てた) ので、残りを 5 組に分けて流し直した。そのうち case 29 は 3 run とも認証のエラーで終わったので、もう 1 度流した。suite の間、shipped は変えていない。grader の `plan-checked-before-tests` は、最初の版が heredoc を含む Bash と fixture を作るコマンドを数え違えて 7.0.0 を 1/3 と判定したので、`planned:` の出力が最初のテストの書き込みより前にあることを見る形に直した (7.0.0 の 3 trace で通り、6.4.0 の 3 trace と合成の負例で落ちる)。pilot (6.4.0 の case 52 と 21 が $4.6、7.0.0 の case 52、21、22、19、51 が $11.5) は全 suite の外である。
+- **残る制限:**
+  - ファイルを名指しせずに設定や宣言の中身を述べる AC (「publish の workflow は A の後に B を流す」「版は 6.7.0 以降」) と、振る舞いの AC を、動かす代わりにファイルを読んで確かめるテストは、どの検査も止めない。上の 30 件のうち 7 件がこれに当たる。止めるのは文の規則だけで、効くかは測っていない。
+  - ファイル名を挙げる振る舞いの AC は拒まれる。名前を出さずに書き直すか、未検証に回す。
+  - markdown が製品である repo (文書の site、skill の本文) では、製品を通して markdown を読むテストも、文書の変更を戻すと通らなくなるので拒まれる。
+  - `spike` も `worktree` も渡さない `check` は、文書の変更を戻す検査を流さない。`.github/` の下と設定の変更は戻さない。
+  - 設定の名前は名前で決めているので、挙げていない名前 (`tsconfig.json`、`Dockerfile` など) は見ない。
+- **移行:** 文書を名指しする AC を持つ計画は、`plan` と `check` に拒まれる。その AC を消し、要求の表の行を `文書: <path>` にする。文書を読む受け入れテストは消す。実装の後の `check` は、`文書:` の行の文書が作業ツリーで変わっていることを求める。
+
 ## v22.3.0 - 2026-12-03
 
 ### Changed
