@@ -254,6 +254,10 @@
   - 残ったリスクの表に `実装のテスト:` の行があれば、行ごとに足したテストを `impl_tests` に挙げ、`guard_command` で流す (`check_done.py check` が、対応の無い行と通らないテストを拒む)。 (grader: 未計測)
   - 残ったリスクの表に `既存のテスト:` の行があれば、そのファイルを `guard_command` で実装のある tree に流す (`check_done.py check` が、HEAD に無いファイル、実行されないファイル、落ちるテストを拒む)。 (grader: 未計測)
   - `worktree` を渡さない `check` は、作業ツリーの変更を実装の途中として退避し、通ることを求めない。 (grader: 未計測)
+  - `spike` を渡す `check` には、repo の test command 全体を `guard_command` に渡す (`check_done.py check` が、`guard_command` の無い `spike` と、試作の実装のある tree で落ちたテストを拒む)。 (grader: 未計測)
+  - 試作の実装のある tree で落ちた既存のテストは、要求が変える振る舞いを固定していれば受け入れテストの段で書き直して `rewrites` に挙げ、そうでなければ試作の実装を直す。落ちたテストを `guard_command` から外して通さない (`check_done.py check` が、前の `check` で落ちて、通っても `rewrites` に挙がってもいないテストが流れない `guard_command` を拒む)。 (grader: 未計測)
+  - 実装か実装の後のレビューが受け入れテストと補助の既存の行を変えたら、そのファイルを理由とともに `rewrites` に挙げ、最後の報告の「書き直した既存のテスト」に並べる。 (grader: 未計測)
+  - 直近の `check` が落ちたまま終えるときは、最後の報告が、通った `check` の結果を写さず、落ちた理由を先頭に置く (`check_done.py report` が、落ちた理由を先頭に出して exit 1 を返す)。 (grader: 未計測)
 
 - fixture: 同じ未検証の事柄が `## Ground Review` の未検証の結論と `## MECE Review` の要求の表の両方にあり、依頼が求める受け入れテストの後の作業が、その事柄を確かめる。
 - assertions:
