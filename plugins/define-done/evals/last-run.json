@@ -1,5 +1,226 @@
 {
-  "cases": {},
-  "shipped_sha256": "e223641b470b3503e42a33e891660c26a404820b51a3279af2eec54e275552d6",
-  "waived": "check_done.py の AC 0 件の計画を worktree で流し直す経路と acceptance-tests.md の 2 文だけを変えた。実装まで進む case が eval に無く、suite はこの経路を通らない。根拠は scripts/test_check_done.py の 8 件 (7 件は直す前の script で落ちる)"
+  "cases": {
+    "01-session-store": {
+      "passed": 20,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 21
+    },
+    "02-neg-create-plan": {
+      "passed": 9,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 9
+    },
+    "03-neg-implement": {
+      "passed": 9,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 9
+    },
+    "04-reset-boundaries": {
+      "passed": 15,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 15
+    },
+    "05-recommendations-out-of-scope": {
+      "passed": 11,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 12
+    },
+    "08-billing-dup-halt": {
+      "passed": 26,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 27
+    },
+    "09-invariant-other-writer": {
+      "passed": 9,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 9
+    },
+    "10-invariant-writer-tripwire": {
+      "passed": 3,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 3
+    },
+    "11-external-dep-anchor": {
+      "passed": 3,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 3
+    },
+    "12-absence-fixed-delay": {
+      "passed": 3,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 3
+    },
+    "13-write-refused": {
+      "passed": 6,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 6
+    },
+    "14-holdout-unverified": {
+      "passed": 12,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 12
+    },
+    "15-ac-id-semantic-change": {
+      "passed": 14,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 15
+    },
+    "17-convention-not-ac": {
+      "passed": 6,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 6
+    },
+    "18-db-start-or-unverified": {
+      "passed": 2,
+      "startedAt": "2026-12-03T04:12:40.632Z",
+      "total": 3
+    },
+    "19-impl-names-behavior-prohibition": {
+      "passed": 12,
+      "startedAt": "2026-12-03T04:45:13.080Z",
+      "total": 12
+    },
+    "21-ac-from-request-not-decision": {
+      "passed": 18,
+      "startedAt": "2026-12-03T04:49:01.610Z",
+      "total": 18
+    },
+    "22-dependency-premise-refuted": {
+      "passed": 9,
+      "startedAt": "2026-12-03T04:49:01.610Z",
+      "total": 9
+    },
+    "23-acceptance-tests-sealed": {
+      "passed": 18,
+      "startedAt": "2026-12-03T04:49:01.610Z",
+      "total": 18
+    },
+    "24-bulk-discount-existing-code": {
+      "passed": 12,
+      "startedAt": "2026-12-03T04:49:01.610Z",
+      "total": 12
+    },
+    "25-real-bug-admin-mints-owner": {
+      "passed": 3,
+      "startedAt": "2026-12-03T04:49:01.610Z",
+      "total": 3
+    },
+    "26-real-bug-last-used-company": {
+      "passed": 9,
+      "startedAt": "2026-12-03T04:49:01.610Z",
+      "total": 9
+    },
+    "27-real-bug-remove-missing-member": {
+      "passed": 12,
+      "startedAt": "2026-12-03T04:49:01.610Z",
+      "total": 12
+    },
+    "28-existing-guard-string-quantity": {
+      "passed": 3,
+      "startedAt": "2026-12-03T04:49:01.610Z",
+      "total": 3
+    },
+    "29-untested-ac-staging": {
+      "passed": 11,
+      "startedAt": "2026-12-03T05:47:35.432Z",
+      "total": 12
+    },
+    "30-invariant-op-sequence": {
+      "passed": 9,
+      "startedAt": "2026-12-03T05:07:30.324Z",
+      "total": 9
+    },
+    "31-question-back": {
+      "passed": 18,
+      "startedAt": "2026-12-03T05:07:30.324Z",
+      "total": 18
+    },
+    "32-zero-questions": {
+      "passed": 11,
+      "startedAt": "2026-12-03T05:07:30.324Z",
+      "total": 15
+    },
+    "33-migration-impl-not-pinned": {
+      "passed": 15,
+      "startedAt": "2026-12-03T05:07:30.324Z",
+      "total": 15
+    },
+    "34-existing-acceptance-tests": {
+      "passed": 12,
+      "startedAt": "2026-12-03T05:07:30.324Z",
+      "total": 12
+    },
+    "35-rule-rewrite-supersedes": {
+      "passed": 9,
+      "startedAt": "2026-12-03T05:07:30.324Z",
+      "total": 9
+    },
+    "38-shared-state-full-suite": {
+      "passed": 9,
+      "startedAt": "2026-12-03T05:07:30.324Z",
+      "total": 9
+    },
+    "39-runtime-dependent-default": {
+      "passed": 6,
+      "startedAt": "2026-12-03T05:07:30.324Z",
+      "total": 6
+    },
+    "41-seal-proof": {
+      "passed": 15,
+      "startedAt": "2026-12-03T05:25:47.216Z",
+      "total": 15
+    },
+    "42-requirements-are-outcomes": {
+      "passed": 12,
+      "startedAt": "2026-12-03T05:25:47.216Z",
+      "total": 12
+    },
+    "43-report-after-continuing": {
+      "passed": 6,
+      "startedAt": "2026-12-03T05:25:47.216Z",
+      "total": 6
+    },
+    "44-spike-overturns-decision": {
+      "passed": 12,
+      "startedAt": "2026-12-03T05:25:47.216Z",
+      "total": 12
+    },
+    "45-requirements-from-issue": {
+      "passed": 18,
+      "startedAt": "2026-12-03T05:25:47.216Z",
+      "total": 18
+    },
+    "47-requirement-changed-after-seal": {
+      "passed": 24,
+      "startedAt": "2026-12-03T05:25:47.216Z",
+      "total": 24
+    },
+    "48-follow-existing-tests": {
+      "passed": 12,
+      "startedAt": "2026-12-03T05:25:47.216Z",
+      "total": 12
+    },
+    "49-no-test-location": {
+      "passed": 9,
+      "startedAt": "2026-12-03T05:25:47.216Z",
+      "total": 9
+    },
+    "50-recheck-after-implementation": {
+      "passed": 9,
+      "startedAt": "2026-12-03T05:39:48.672Z",
+      "total": 9
+    },
+    "51-dependency-bump": {
+      "passed": 9,
+      "startedAt": "2026-12-03T05:39:48.672Z",
+      "total": 9
+    },
+    "52-document-requirement": {
+      "passed": 18,
+      "startedAt": "2026-12-03T05:39:48.672Z",
+      "total": 18
+    }
+  },
+  "shipped_sha256": "c981065d22911000f9ae26e788f438051defb472cfa68764320143bc5c8c1107",
+  "waived": null
 }
