@@ -1445,6 +1445,243 @@ class CheckCommandTest(unittest.TestCase):
         self.assertNotIn("test/", text)
 
 
+    DOCUMENT_ROWS = ["| R-1 | AC-001, AC-002 |", "| R-2 | 文書: README.md |"]
+    DOCUMENT_PLAN = plan_text([("AC-001", "規則"), ("AC-002", "非影響")], rows=DOCUMENT_ROWS, requirements=("R-1", "R-2"))
+    CHANGELOG_TEST = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { readFileSync } from 'node:fs';\ntest('f returns 1', () => assert.match(readFileSync('CHANGELOG.md', 'utf8'), /^## 1\\.1\\.0$/m));\n"
+    USAGE_TEST = CHANGELOG_TEST.replace("CHANGELOG.md", "docs/usage.md")
+    RELEASED = "# Changelog\n\n## 1.0.0\n"
+    NEXT_RELEASE = "# Changelog\n\n## 1.1.0\n\n## 1.0.0\n"
+
+    def plan_with_body(self, body, sources="R-1"):
+        self.repo.write("plan.md", plan_text([("AC-001", "規則"), ("AC-002", "非影響")], bodies={"AC-001": body}, sources=sources))
+        return run("plan", str(self.root / "plan.md"))
+
+    def commit_changelog(self):
+        self.repo.write("CHANGELOG.md", self.RELEASED)
+        self.repo.commit("changelog", "CHANGELOG.md")
+
+    def spike_patch_touching(self, edit, *paths):
+        edit()
+        self.repo.git("add", "-N", "--", *paths)
+        diff = subprocess.run(["git", "-C", str(self.root), "diff", "--", *paths], capture_output=True, text=True, check=True).stdout
+        self.repo.git("reset", "-q", "--", *paths)
+        for path in paths:
+            if check_done.tracked_at_head(self.root, path):
+                self.repo.git("checkout", "--", path)
+            else:
+                (self.root / path).unlink()
+        patch = Path(self.tmp.name) / "spike.patch"
+        patch.write_text(diff, encoding="utf-8")
+        return str(patch)
+
+    def write_code_and_next_release(self):
+        self.repo.write("src/a.js", "export const f = () => 1;\n")
+        self.repo.write("CHANGELOG.md", self.NEXT_RELEASE)
+
+    def test_plan_reports_the_criteria_of_a_plan_before_any_test_is_mapped(self):
+        code, out = run("plan", str(self.root / "plan.md"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("planned: AC-001, AC-002\n", out)
+        self.assertNotIn("gate:", out)
+
+    def test_plan_accepts_a_gate_that_is_not_ready_and_tells_not_to_write_tests(self):
+        self.repo.write("plan.md", plan_text([("AC-001", "規則")], gate="not ready (R-2 を扱う決定が無い)"))
+        code, out = run("plan", str(self.root / "plan.md"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("gate: not ready (R-2 を扱う決定が無い) (ready でないので、受け入れテストを書かない)", out)
+
+    def test_plan_refuses_a_criterion_whose_source_is_not_a_requirement_of_the_plan(self):
+        self.repo.write("plan.md", plan_text([("AC-001", "規則", "R-9")], rows=["| R-1 | 未検証: 観測の手段が無い |"]))
+        code, out = run("plan", str(self.root / "plan.md"))
+        self.assertEqual(code, 1)
+        self.assertIn("plan: AC-001 の出典 R-9 が `## Requirements` に無い", out)
+
+    def test_plan_refuses_a_criterion_that_names_a_document(self):
+        code, out = self.plan_with_body("`CHANGELOG.md` に 1.1.0 の見出しがある")
+        self.assertEqual(code, 1)
+        self.assertIn("plan: AC-001 の本文が、文書、依存の宣言、開発の設定のファイル (CHANGELOG.md) を名指ししている", out)
+        self.assertIn("`文書: <path>`", out)
+
+    def test_check_refuses_a_criterion_that_names_a_document_before_it_runs_any_test(self):
+        self.repo.write("plan.md", plan_text([("AC-001", "規則"), ("AC-002", "非影響")], bodies={"AC-002": "`docs/runbook/staging.md` に secret を回す節が残る"}))
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("plan: AC-002 の本文が、文書、依存の宣言、開発の設定のファイル (docs/runbook/staging.md) を名指ししている", out)
+        self.assertNotIn("now=", out)
+
+    def test_plan_refuses_criteria_that_name_a_file_beside_the_product(self):
+        named = {
+            "README.mdに使い方の節がある": "README.md",
+            "READMEに使い方の節がある": "README",
+            "CHANGELOGに 1.1.0 の見出しがある": "CHANGELOG",
+            "ADR-0020 の Status は、置き換えた ADR を指す": "ADR-0020",
+            "package.jsonの版は 2 以上である": "package.json",
+            "`packages/sdk/package.json` の `peerDependencies` は SDK だけを宣言する": "packages/sdk/package.json",
+            "`bun.lock` の SDK は 7.0.0 に解かれる": "bun.lock",
+            "`.github/workflows/publish.yml` は build の後に publish を流す": ".github/workflows/publish.yml",
+            "`dependabot.yml` は npm を毎週調べる": "dependabot.yml",
+            "`bunfig.toml` の除外は 2 件だけである": "bunfig.toml",
+            "`docker-compose.e2e.yml` の e2e は package を read-only で mount する": "docker-compose.e2e.yml",
+        }
+        for body, name in named.items():
+            with self.subTest(body=body):
+                code, out = self.plan_with_body(body)
+                self.assertEqual(code, 1)
+                self.assertIn(f"のファイル ({name}) を名指ししている", out)
+
+    def test_plan_accepts_criteria_that_name_what_the_product_reads_or_serves_at_run_time(self):
+        bodies = [
+            "プロセスの起動後に `config/limits.json` の `perMinute` を書き換えても、上限は起動時の値のまま変わらない",
+            "license が無効な事業所の要求には 403 を返す",
+            "`/docs/readme` を開くと 200 を返す",
+            "`content/post.mdx` の題名が記事の見出しに出る",
+            "`npm pack` の一覧に `dist/index.js` がある",
+            "`docker compose up` で、アプリは host の `127.0.0.1:3100` に開く",
+        ]
+        for body in bodies:
+            with self.subTest(body=body):
+                code, out = self.plan_with_body(body)
+                self.assertEqual(code, 0, out)
+
+    def test_plan_accepts_a_document_named_as_the_source_of_a_criterion(self):
+        code, out = self.plan_with_body("要求の無い入力は今までどおり拒む", sources="R-1, docs/invariants.md")
+        self.assertEqual(code, 0, out)
+
+    def test_check_accepts_a_requirement_sent_to_a_document_and_reports_it(self):
+        self.repo.write("plan.md", self.DOCUMENT_PLAN)
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        code, answer = run("report", str(self.root))
+        self.assertEqual(code, 0, answer)
+        self.assertIn("基準の無い要求:\n| R-2 | 文書: README.md |", answer)
+
+    def test_plan_refuses_a_document_row_that_names_no_path(self):
+        self.repo.write("plan.md", plan_text([("AC-001", "規則")], rows=["| R-1 | AC-001 |", "| R-2 | 文書: 運用の手順 |"], requirements=("R-1", "R-2")))
+        code, out = run("plan", str(self.root / "plan.md"))
+        self.assertEqual(code, 1)
+        self.assertIn("plan: 要求の表の R-2 の `文書:` の行に path が無い", out)
+
+    def test_worktree_refuses_a_document_row_whose_document_the_implementation_did_not_write(self):
+        self.repo.write("plan.md", self.DOCUMENT_PLAN)
+        self.implement_in_the_working_tree()
+        code, out = self.check(worktree=True)
+        self.assertEqual(code, 1)
+        self.assertIn("document: 要求の表の R-2 の文書 README.md が、作業ツリーの実装で変わっていない", out)
+
+    def test_worktree_accepts_a_document_row_whose_document_the_implementation_wrote(self):
+        self.repo.write("plan.md", self.DOCUMENT_PLAN)
+        self.implement_in_the_working_tree()
+        self.repo.write("README.md", "# 使い方\n")
+        code, out = self.check(worktree=True)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.root / "README.md").read_text(), "# 使い方\n")
+
+    def test_worktree_checks_the_document_row_of_a_plan_without_criteria(self):
+        (self.root / "test/a.rule.test.js").unlink()
+        (self.root / "test/a.keep.test.js").unlink()
+        shutil.rmtree(self.root / "test/harness")
+        (self.root / "test/golden/g.txt").unlink()
+        self.repo.git("checkout", "--", "test")
+        self.repo.write("plan.md", plan_text([], ids="なし", rows=["| R-1 | 文書: docs/runbook/ |"]))
+        spec = json.dumps({"files": ["plan.md"], "tests": [], "worktree": True})
+        self.repo.write("src/a.js", "export const f = () => 1;\n")
+        code, out = run("check", str(self.root), stdin=spec)
+        self.assertEqual(code, 1)
+        self.assertIn("document: 要求の表の R-1 の文書 docs/runbook/ が、作業ツリーの実装で変わっていない", out)
+        self.repo.write("docs/runbook/staging.md", "# secret を回す\n")
+        code, out = run("check", str(self.root), stdin=spec)
+        self.assertEqual(code, 0, out)
+        self.assertIn("checked: AC なし", out)
+
+    def test_check_refuses_a_test_that_stops_passing_without_the_document_change_of_the_spike(self):
+        self.commit_changelog()
+        self.repo.write("test/a.rule.test.js", self.CHANGELOG_TEST)
+        patch = self.spike_patch_touching(self.write_code_and_next_release, "src/a.js", "CHANGELOG.md")
+        code, out = self.check(spike=patch)
+        self.assertEqual(code, 1)
+        self.assertIn("document: AC-001 は、文書の変更 (CHANGELOG.md) を戻すと通らなくなる (fail)", out)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), self.RELEASED)
+        self.assertEqual((self.root / "src/a.js").read_text(), "export const f = () => 0;\n")
+        self.assertEqual(self.stash_list(), [])
+
+    def test_check_refuses_a_test_that_reads_a_document_the_spike_creates(self):
+        self.repo.write("test/a.rule.test.js", self.USAGE_TEST)
+        patch = self.spike_patch_touching(lambda: (self.repo.write("src/a.js", "export const f = () => 1;\n"), self.repo.write("docs/usage.md", "## 1.1.0\n")), "src/a.js", "docs/usage.md")
+        code, out = self.check(spike=patch)
+        self.assertEqual(code, 1)
+        self.assertIn("document: AC-001 は、文書の変更 (docs/usage.md) を戻すと通らなくなる (fail)", out)
+        self.assertFalse((self.root / "docs/usage.md").exists())
+        self.assertEqual(self.stash_list(), [])
+
+    def test_check_refuses_only_the_document_reading_test_of_a_file_that_also_holds_a_behaviour_test(self):
+        self.commit_changelog()
+        self.repo.write("plan.md", plan_text([("AC-001", "規則"), ("AC-002", "非影響"), ("AC-003", "規則")]))
+        self.repo.write("test/a.rule.test.js", RULE_TEST + "import { readFileSync } from 'node:fs';\ntest('the changelog names the release', () => assert.match(readFileSync('CHANGELOG.md', 'utf8'), /^## 1\\.1\\.0$/m));\n")
+        patch = self.spike_patch_touching(self.write_code_and_next_release, "src/a.js", "CHANGELOG.md")
+        code, out = self.check(spike=patch, tests=[*TESTS, ("AC-003", "test/a.rule.test.js", "the changelog names the release")])
+        self.assertEqual(code, 1)
+        self.assertIn("document: AC-003 は、文書の変更 (CHANGELOG.md) を戻すと通らなくなる (fail)", out)
+        self.assertNotIn("document: AC-001", out)
+
+    def test_check_accepts_behaviour_tests_of_a_spike_that_also_writes_a_document(self):
+        self.commit_changelog()
+        patch = self.spike_patch_touching(self.write_code_and_next_release, "src/a.js", "CHANGELOG.md")
+        code, out = self.check(spike=patch)
+        self.assertEqual(code, 0, out)
+        self.assertIn("AC-001: rule spike=pass now=fail", out)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), self.RELEASED)
+
+    def test_worktree_refuses_a_test_that_stops_passing_without_the_document_change_of_the_working_tree(self):
+        self.commit_changelog()
+        self.repo.write("test/a.rule.test.js", self.CHANGELOG_TEST)
+        self.write_code_and_next_release()
+        code, out = self.check(worktree=True)
+        self.assertEqual(code, 1)
+        self.assertIn("document: AC-001 は、文書の変更 (CHANGELOG.md) を戻すと通らなくなる (fail)", out)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), self.NEXT_RELEASE)
+        self.assertEqual((self.root / "src/a.js").read_text(), "export const f = () => 1;\n")
+        self.assertEqual(self.stash_list(), [])
+
+    def test_worktree_refuses_a_test_that_reads_a_document_the_working_tree_creates(self):
+        self.repo.write("test/a.rule.test.js", self.USAGE_TEST)
+        self.implement_in_the_working_tree()
+        self.repo.write("docs/usage.md", "## 1.1.0\n")
+        code, out = self.check(worktree=True)
+        self.assertEqual(code, 1)
+        self.assertIn("document: AC-001 は、文書の変更 (docs/usage.md) を戻すと通らなくなる (fail)", out)
+        self.assertEqual((self.root / "docs/usage.md").read_text(), "## 1.1.0\n")
+        self.assertEqual(self.stash_list(), [])
+
+    def test_worktree_accepts_behaviour_tests_of_an_implementation_that_also_writes_a_document(self):
+        self.commit_changelog()
+        self.write_code_and_next_release()
+        code, out = self.check(worktree=True)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), self.NEXT_RELEASE)
+        self.assertEqual(self.stash_list(), [])
+
+    def test_a_test_run_that_times_out_without_the_document_change_restores_the_document(self):
+        self.commit_changelog()
+        self.write_code_and_next_release()
+        original = check_done.run_tests
+
+        def raising_run_tests(cwd, command):
+            if self.stash_list():
+                raise subprocess.TimeoutExpired("node --test", 1800)
+            return original(cwd, command)
+
+        check_done.run_tests = raising_run_tests
+        try:
+            code, out = self.check(worktree=True)
+        finally:
+            check_done.run_tests = original
+        self.assertEqual(code, 1)
+        self.assertIn("command: 1800 秒で終わらなかった (node --test)", out)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(), self.NEXT_RELEASE)
+        self.assertEqual((self.root / "src/a.js").read_text(), "export const f = () => 1;\n")
+        self.assertEqual(self.stash_list(), [])
+
+
 RSPEC_HARNESS = "require_relative '../../../lib/a'\n"
 RSPEC_RULE = "require 'rspec'\nrequire_relative 'harness/app'\nRSpec.describe 'f' do\n  it 'returns 1' do\n    expect(F.call).to eq(1)\n  end\nend\n"
 RSPEC_KEEP = "require 'rspec'\nrequire_relative 'harness/app'\nRSpec.describe 'g' do\n  it 'keeps its text' do\n    expect(G.call).to eq('kept')\n  end\nend\n"

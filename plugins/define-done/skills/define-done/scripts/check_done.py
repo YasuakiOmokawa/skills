@@ -18,7 +18,9 @@ PLAN_HEADING = re.compile(r"^## Acceptance Criteria[ \t]*$", re.M)
 REQUIREMENT_LINE = re.compile(r"^- (R-\d+):", re.M)
 REQUIREMENT_ID = re.compile(r"R-\d+")
 CRITERION_LINE = re.compile(r"^- (?:\[[ xX]\] )?(AC-\d{3}):[ \t]*(?:\[(規則|非影響)\])?(.*)$", re.M)
-ROW_WITHOUT_CRITERION = re.compile(r"\s*(?:未検証|範囲外|不足情報)")
+ROW_WITHOUT_CRITERION = re.compile(r"[\s`*]*(?:未検証|範囲外|不足情報|文書[:：])")
+DOCUMENT_ROW = re.compile(r"[\s`*]*文書[:：](.*)")
+ROW_DESTINATIONS = "`未検証:`、`範囲外:`、`不足情報:`、`文書:`"
 REQUIREMENT_ROW = re.compile(r"^\|[ \t]*(R-\d+)[ \t]*\|(.*)\|[ \t]*$", re.M)
 GATE_LINE = re.compile(r"^- Gate:[ \t]*(.*)$", re.M)
 GATE_READY = re.compile(r"ready(?:\s*[(（].*)?")
@@ -27,6 +29,8 @@ SOURCE_NOTE = "(出典:"
 KINDS = {"規則": "rule", "非影響": "non-impact"}
 DEPENDENCY_DIRS = ("node_modules", ".venv", "vendor/bundle")
 DEPENDENCY_MANIFEST = re.compile(r"(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|bun\.lockb?|yarn\.lock|pnpm-lock\.yaml|Gemfile(?:\.lock)?|pyproject\.toml|uv\.lock|poetry\.lock|Pipfile(?:\.lock)?|requirements[\w.-]*\.txt|go\.(?:mod|sum)|Cargo\.(?:toml|lock)|composer\.(?:json|lock))")
+DOCUMENT_FILE = re.compile(r".+\.(?:md|markdown|rst|adoc)")
+FILE_BESIDE_THE_PRODUCT = re.compile(r"(?<![\w.-])(?:[\w./@+-]*\.(?:md|markdown|rst|adoc)|CHANGELOG|README|GLOSSARY|ADR-?\d+|\.github/[\w./@+-]*|dependabot\.ya?ml|bunfig\.toml|(?:docker-)?compose(?:\.[\w-]+)*\.ya?ml|(?:[\w./@+-]*/)?" + DEPENDENCY_MANIFEST.pattern + r")(?![\w-])", re.ASCII)
 SPIKE_RECORD = "define-done-spike-paths"
 CHECK_RECORD = "define-done-checks"
 PLAN_BASELINE = "Define-Done-Plan-Outside"
@@ -252,6 +256,27 @@ def manifest_only_findings(repo, patch, manifests, candidates, test_command, new
     return [f"kind: {ac} は規則の基準だが、依存の宣言と lock の変更 ({', '.join(manifests)}) だけで通る (宣言の値を読むテストは振る舞いを観測しない。入れた依存で変わる振る舞いを観測するテストに直すか、要求の表で `範囲外: 規約` にする)" for ac in sorted(candidates) if trial["outcomes"].get(ac) == "pass"]
 
 
+def document_findings(repo, paths, proved, test_command, new_files, mapping, kinds, implementation_tests):
+    documents = sorted(path for path in paths if DOCUMENT_FILE.fullmatch(posixpath.basename(path)))
+    candidates = sorted(ac for ac, state in proved.items() if state == "pass")
+    if not documents or not candidates:
+        return []
+    held = SetAside(repo, documents)
+    try:
+        held.stash()
+        trial = kind_states(repo, test_command, new_files, mapping, kinds, implementation_tests)
+    except BaseException:
+        for error in held.restore():
+            print(error)
+        raise
+    errors = held.restore()
+    return errors + [
+        f"document: {ac} は、文書の変更 ({', '.join(documents)}) を戻すと通らなくなる ({trial['outcomes'].get(ac)})。文書を読むテストは振る舞いを観測しない。文書を読むテストを消して製品を動かして観測するテストだけを残し、文書を書く要求は要求の表で `文書: <path>` にする"
+        for ac in candidates
+        if trial["outcomes"].get(ac) != "pass"
+    ]
+
+
 def spike_findings(repo, spike, files):
     patch = Path(spike)
     if not patch.is_file():
@@ -362,7 +387,7 @@ def locate_plan(repo, named, files):
     return None, ["plan: 計画が渡したファイルに無い (repo の中の計画は files に入れ、repo の外の計画は `plan` に path を渡す)"]
 
 
-def plan_findings(plan, tested):
+def plan_findings(plan, tested=None, gate_required=True):
     try:
         sections = plan_sections(plan.read_text(encoding="utf-8"))
     except OSError:
@@ -373,14 +398,14 @@ def plan_findings(plan, tested):
     requirements = sorted(set(REQUIREMENT_LINE.findall(sections["Requirements"][0])), key=lambda name: int(name[2:]))
     criteria = {}
     for ac, kind, rest in CRITERION_LINE.findall(sections["Acceptance Criteria"][0]):
-        _, noted, sources = rest.rpartition(SOURCE_NOTE)
-        criteria[ac] = {"kind": kind, "sources": set(REQUIREMENT_ID.findall(sources)) if noted else None}
+        body, noted, sources = rest.rpartition(SOURCE_NOTE)
+        criteria[ac] = {"kind": kind, "sources": set(REQUIREMENT_ID.findall(sources)) if noted else None, "body": body if noted else rest}
     review = sections["MECE Review"][0]
     errors = []
     gates = GATE_LINE.findall(review)
     if len(gates) != 1:
         errors.append(f"plan: `## MECE Review` に `- Gate:` の行が {len(gates)} 個ある")
-    elif not GATE_READY.fullmatch(gates[0].strip()):
+    elif gate_required and not GATE_READY.fullmatch(gates[0].strip()):
         errors.append(f"plan: Gate が ready でない計画には受け入れテストを書かない (`- Gate: {gates[0].strip()}`)")
     listed_ids = AC_IDS_LINE.findall(review)
     if len(listed_ids) != 1:
@@ -397,7 +422,7 @@ def plan_findings(plan, tested):
         elif NON_GOAL_REQUIREMENT.search(stated):
             errors.append(f"plan: {requirement} は今回は作らないものを述べている。要求にせず、計画の範囲外の宣言と突き合わせる (`## Requirements` と要求の表から行を外す)")
     kinds = {}
-    for ac in sorted(tested):
+    for ac in sorted(criteria if tested is None else tested):
         entry = criteria.get(ac)
         if entry is None:
             errors.append(f"plan: テストを対応させた {ac} が計画の `## Acceptance Criteria` に無い")
@@ -412,6 +437,9 @@ def plan_findings(plan, tested):
         unknown = sorted((entry["sources"] or set()) - set(requirements))
         if unknown:
             errors.append(f"plan: {ac} の出典 {', '.join(unknown)} が `## Requirements` に無い")
+        named = sorted(set(FILE_BESIDE_THE_PRODUCT.findall(entry["body"])))
+        if named:
+            errors.append(f"plan: {ac} の本文が、文書、依存の宣言、開発の設定のファイル ({', '.join(named)}) を名指ししている。ファイルの中身は製品の振る舞いでない。製品を動かして観測できる結果に書き直すか、基準を消して要求の表を `文書: <path>` (文書を書く要求)、`範囲外: 規約として enforce-conventions で担保する` (宣言と設定)、`未検証: <理由>` のどれかにする")
     rows = {}
     for requirement, cell in REQUIREMENT_ROW.findall(review):
         rows[requirement] = f"{rows.get(requirement, '')} {cell}"
@@ -420,13 +448,15 @@ def plan_findings(plan, tested):
         if cell is None:
             errors.append(f"plan: {requirement} が `## MECE Review` の要求の表に無い")
             continue
+        if DOCUMENT_ROW.match(cell) and not written_paths(cell):
+            errors.append(f"plan: 要求の表の {requirement} の `文書:` の行に path が無い (`文書: <repo からの相対 path>` と書く)")
         if ROW_WITHOUT_CRITERION.match(cell):
             continue
         named = AC_ID.findall(cell)
         if not AC_ID.match(cell.lstrip(" \t`*")):
-            errors.append(f"plan: 要求の表の {requirement} の行が、対応する AC でも `未検証:`、`範囲外:`、`不足情報:` でも始まらない")
+            errors.append(f"plan: 要求の表の {requirement} の行が、対応する AC でも {ROW_DESTINATIONS} でも始まらない")
         elif not any(requirement in (criteria.get(ac, {}).get("sources") or ()) for ac in named):
-            errors.append(f"plan: 要求の表は {requirement} を {', '.join(named)} に対応させているが、そのどれも出典に {requirement} を挙げていない (出典に足すか、行を `未検証:`、`範囲外:`、`不足情報:` のどれかにする)")
+            errors.append(f"plan: 要求の表は {requirement} を {', '.join(named)} に対応させているが、そのどれも出典に {requirement} を挙げていない (出典に足すか、行を {ROW_DESTINATIONS} のどれかにする)")
     for title, text in subsections(review):
         if RESIDUAL_RISKS not in title:
             continue
@@ -440,6 +470,39 @@ def plan_findings(plan, tested):
             elif unknown:
                 errors.append(f"plan: 残ったリスクの表の「{cells[0]}」の守る先 {', '.join(unknown)} が `## Acceptance Criteria` に無い")
     return errors, kinds
+
+
+def written_paths(text):
+    return [token.rstrip(".").removeprefix("./") for token in PATH_TOKEN.findall(text) if "/" in token or "." in token.strip(".")]
+
+
+def required_documents(review):
+    documents = []
+    for requirement, cell in REQUIREMENT_ROW.findall(review):
+        row = DOCUMENT_ROW.match(cell)
+        documents.extend((requirement, path) for path in written_paths(row.group(1) if row else ""))
+    return documents
+
+
+def unwritten_document_findings(repo, review, files):
+    changed = set(outside_paths(repo, files)) | set(changed_files(repo, files))
+    return [
+        f"document: 要求の表の {requirement} の文書 {path} が、作業ツリーの実装で変わっていない (文書を書くか、要求の表の path を直す)"
+        for requirement, path in required_documents(review)
+        if not any(candidate == path.rstrip("/") or candidate.startswith(path.rstrip("/") + "/") for candidate in changed)
+    ]
+
+
+def plan_check(plan):
+    plan = Path(plan).expanduser()
+    errors, kinds = plan_findings(plan, gate_required=False)
+    if errors:
+        return errors
+    gate = GATE_LINE.findall(plan_sections(plan.read_text(encoding="utf-8"))["MECE Review"][0])[0].strip()
+    print(f"planned: {', '.join(sorted(kinds)) or 'AC なし'}")
+    if not GATE_READY.fullmatch(gate):
+        print(f"gate: {gate} (ready でないので、受け入れテストを書かない)")
+    return []
 
 
 def spike_open(repo, files):
@@ -508,8 +571,7 @@ def guarded_risks(repo, review):
         if IMPLEMENTATION_TEST_ROW.match(destination):
             implementation_risks.append(risk)
         elif existing:
-            named = [token.strip(".") for token in PATH_TOKEN.findall(existing.group(1)) if "/" in token or "." in token.strip(".")]
-            tracked = [path for path in named if tracked_at_head(repo, path)]
+            tracked = [path for path in written_paths(existing.group(1)) if tracked_at_head(repo, path)]
             if not tracked:
                 errors.append(f"guard: 残ったリスクの表の「{risk}」の守る先の既存のテストが HEAD に無い (`既存のテスト:` の後に、変更の前からあるテストのファイルを repo からの相対 path で書く)")
             files.extend(tracked)
@@ -685,6 +747,8 @@ def check(repo, spec_text):
         errors += found + decision_findings(review, deviations) + implementation_test_findings(implementation_tests, implementation_risks, worktree)
         if not guard_command and ((spike or worktree) and guard_files or worktree and implementation_tests):
             errors.append(f"guard: 残ったリスクの表の既存のテストと実装のテストを実装のある tree で流すコマンドを `guard_command` に渡す (結果を {REPORT_PLACEHOLDER} に JUnit XML か RSpec の JSON で書く)")
+        if worktree:
+            errors += unwritten_document_findings(repo, review, files)
     aside = SetAside(repo, outside_paths(repo, files))
     if worktree and not errors and not aside.paths:
         errors.append("worktree: 渡したファイルの外に変更が無い (実装が作業ツリーに無い。実装が HEAD に入っているなら `worktree` を渡さず、標準入力の JSON の \"implemented\" に基準を挙げる)")
@@ -695,7 +759,7 @@ def check(repo, spec_text):
     try:
         proved, passing = {}, set()
         if worktree:
-            errors, proved = worktree_findings(repo, test_command, new_files, mapping, kinds, check_command, guard)
+            errors, proved = worktree_findings(repo, test_command, new_files, mapping, kinds, check_command, guard, aside.paths)
             passing = {ac for ac, state in proved.items() if state == "pass"}
         elif aside.paths and not spike:
             passing = passing_criteria(kind_states(repo, test_command, new_files, mapping, kinds, implementation_tests))
@@ -737,6 +801,8 @@ def without_criteria(repo, plan, files, ignored, worktree, check_command, guard_
             errors.append(f"guard: 残ったリスクの表の既存のテストと実装のテストを実装のある tree で流すコマンドを `guard_command` に渡す (結果を {REPORT_PLACEHOLDER} に JUnit XML か RSpec の JSON で書く)")
         if not errors and not outside_paths(repo, files):
             errors.append("worktree: 計画の外に変更が無い (実装が作業ツリーに無い。実装が HEAD に入っているなら `worktree` を渡さない)")
+        if not errors:
+            errors += unwritten_document_findings(repo, sections["MECE Review"][0], files)
     if worktree and not errors:
         errors = (run_check(repo, check_command) if check_command else []) or guard_findings(repo, guard_command, guard_files, implementation_tests, "作業ツリーの実装")
     if errors:
@@ -756,7 +822,7 @@ def worktree_manifest(repo, paths):
     return patch, manifests
 
 
-def worktree_findings(repo, test_command, new_files, mapping, kinds, check_command, guard):
+def worktree_findings(repo, test_command, new_files, mapping, kinds, check_command, guard, changed):
     trial = kind_states(repo, test_command, new_files, mapping, kinds, guard["tests"])
     errors = trial["unmatched"] + list(trial["missing"].values())
     for ac, state in sorted(trial["outcomes"].items()):
@@ -768,6 +834,8 @@ def worktree_findings(repo, test_command, new_files, mapping, kinds, check_comma
     errors = run_check(repo, check_command) if check_command else []
     if not errors:
         errors = guard_findings(repo, guard["command"], guard["files"], guard["tests"], "作業ツリーの実装")
+    if not errors:
+        errors = document_findings(repo, changed, trial["outcomes"], test_command, new_files, mapping, kinds, guard["tests"])
     return errors, trial["outcomes"]
 
 
@@ -832,6 +900,8 @@ def check_in_tree(repo, aside, test_command, new_files, mapping, kinds, spike, c
                 errors = run_check(repo, check_command)
             if not errors:
                 errors = guard_findings(repo, guard["command"], guard["files"], [], "試作の実装")
+            if not errors:
+                errors = document_findings(repo, patch_paths(git(repo, "apply", "--numstat", patch)), proved, test_command, new_files, mapping, kinds, guard["tests"])
         finally:
             git(repo, "apply", "-R", patch)
         if errors:
@@ -879,6 +949,7 @@ def main(argv=None, stdin=None):
     parser = argparse.ArgumentParser(prog="check_done.py")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check").add_argument("repo", type=Path)
+    sub.add_parser("plan").add_argument("plan", type=Path)
     report_parser = sub.add_parser("report")
     report_parser.add_argument("repo", type=Path)
     report_parser.add_argument("plan", nargs="?", default="")
@@ -898,6 +969,8 @@ def run_command(args, stdin):
     try:
         if args.command == "check":
             errors = check(args.repo, sys.stdin.read() if stdin is None else stdin)
+        elif args.command == "plan":
+            errors = plan_check(args.plan)
         elif args.command == "report":
             errors = report(args.repo, args.plan)
         elif args.command == "spike-open":
