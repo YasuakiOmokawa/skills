@@ -342,7 +342,7 @@ def final_answer(plan, checked):
         f"テストを確かめた AC: {', '.join(checked['acs'])}" if checked.get("acs") else ("テストを確かめた AC: 無い (AC が 0 件)" if "acs" in checked else "テストを確かめた AC: 無い (`check` が通っていない)"),
         *([f"ファイル: {', '.join(checked['files'])}"] if checked.get("files") else []),
         *([f"試作の patch: {patch}"] if patch and Path(patch).is_file() else []),
-        *(["実装: 作業ツリーの実装で、テストを対応させた基準がすべて通った"] if checked.get("worktree") else []),
+        *([("実装: 作業ツリーの実装で、テストを対応させた基準がすべて通った" if checked.get("acs") else "実装: 作業ツリーの実装で、渡した check_command と guard_command が通った")] if checked.get("worktree") else []),
     ]
     for title, found in groups:
         if found:
@@ -668,7 +668,8 @@ def check(repo, spec_text):
         return errors
     errors, kinds = plan_findings(plan, {test["ac"] for test in mapping})
     if not mapping and not errors:
-        return without_criteria(repo, plan, files, [key for key in ("spike", "worktree", "guard_command", "impl_tests", "implemented") if spec.get(key)])
+        ignored = [key for key in ("spike", "implemented", *(() if worktree else ("guard_command", "impl_tests"))) if spec.get(key)]
+        return without_criteria(repo, plan, files, ignored, worktree, check_command, guard_command, implementation_tests)
     errors.extend(f"implemented: {ac} はテストを対応させた `[規則]` の基準でない" for ac in implemented if kinds.get(ac, "rule") != "rule" or ac not in {test["ac"] for test in mapping})
     root = Path(repo).resolve()
     written = [path for path in files if (root / path).resolve() != plan.resolve()]
@@ -720,19 +721,28 @@ def check(repo, spec_text):
     return errors + aside.restore()
 
 
-def without_criteria(repo, plan, files, ignored):
+def without_criteria(repo, plan, files, ignored, worktree, check_command, guard_command, implementation_tests):
     sections = plan_sections(plan.read_text(encoding="utf-8"))
     if CRITERION_LINE.findall(sections["Acceptance Criteria"][0]):
         return ["tests: AC とテストの対応が無い"]
     root = Path(repo).resolve()
     written = [path for path in files if (root / path).resolve() != plan.resolve()]
     errors = [f"files: AC が 0 件の計画には受け入れテストを書かない ({', '.join(written)})"] if written else []
-    errors += [f"spec: AC が 0 件の計画には {', '.join(ignored)} を渡さない (`check` は計画だけを確かめる。残ったリスクの表の `既存のテスト:` と `実装のテスト:` は、実装の後に repo の test command で確かめる)"] if ignored else []
-    errors += guarded_risks(repo, sections["MECE Review"][0])[0]
+    errors += [f"spec: AC が 0 件の計画には {', '.join(ignored)} を渡さない (実装の前は計画だけを確かめる。実装の後は `\"worktree\": true` と `guard_command`、`impl_tests` で残ったリスクの表のテストを流す)"] if ignored else []
+    found, guard_files, implementation_risks = guarded_risks(repo, sections["MECE Review"][0])
+    errors += found
+    if worktree and not errors:
+        errors += implementation_test_findings(implementation_tests, implementation_risks, True)
+        if not guard_command and (guard_files or implementation_tests):
+            errors.append(f"guard: 残ったリスクの表の既存のテストと実装のテストを実装のある tree で流すコマンドを `guard_command` に渡す (結果を {REPORT_PLACEHOLDER} に JUnit XML か RSpec の JSON で書く)")
+        if not errors and not outside_paths(repo, files):
+            errors.append("worktree: 計画の外に変更が無い (実装が作業ツリーに無い。実装が HEAD に入っているなら `worktree` を渡さない)")
+    if worktree and not errors:
+        errors = (run_check(repo, check_command) if check_command else []) or guard_findings(repo, guard_command, guard_files, implementation_tests, "作業ツリーの実装")
     if errors:
         return errors
     print("checked: AC なし")
-    remember(repo, plan, {"acs": [], "files": [], "rewrites": {}, "new_dirs": {}, "implemented": [], "spike": "", "worktree": False, "impl_tests": []})
+    remember(repo, plan, {"acs": [], "files": [], "rewrites": {}, "new_dirs": {}, "implemented": [], "spike": "", "worktree": worktree, "impl_tests": implementation_tests if worktree else []})
     return []
 
 

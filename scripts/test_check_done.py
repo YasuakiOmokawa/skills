@@ -1331,9 +1331,82 @@ class CheckCommandTest(unittest.TestCase):
 
     def test_check_without_criteria_refuses_keys_it_would_ignore(self):
         self.repo.write("plan.md", self.NO_CRITERIA_PLAN)
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": [], "spike": "x.patch", "deviations": []}))
+        self.assertEqual(code, 1)
+        self.assertIn("spec: AC が 0 件の計画には spike を渡さない", out)
+
+    def test_check_without_criteria_refuses_a_guard_command_before_the_implementation(self):
+        self.repo.write("plan.md", self.NO_CRITERIA_PLAN)
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": [], "guard_command": self.GUARDED_COMMAND}))
+        self.assertEqual(code, 1)
+        self.assertIn("spec: AC が 0 件の計画には guard_command を渡さない", out)
+
+    GUARDED_TEST = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { f } from '../src/a.js';\ntest('f stays 0', () => assert.equal(f(), 0));\n"
+    GUARDED_COMMAND = "node --test --test-reporter=junit --test-reporter-destination={report} test/guarded.test.js"
+    GUARDED_PLAN = NO_CRITERIA_PLAN + "\n### 残ったリスクの表\n\n| リスク | 守る先 |\n|---|---|\n| 実装が f の値を変える | 既存のテスト: test/guarded.test.js |\n"
+
+    def guarded_plan_with_implementation(self, source):
+        self.repo.write("test/guarded.test.js", self.GUARDED_TEST)
+        self.repo.commit("guarded", "test/guarded.test.js")
+        self.repo.write("plan.md", self.GUARDED_PLAN)
+        self.repo.write(*source)
+
+    def test_worktree_without_criteria_runs_the_existing_test_of_the_residual_risks_on_the_implementation(self):
+        self.guarded_plan_with_implementation(("src/b.js", "export const g = () => 'changed';\n"))
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": [], "worktree": True, "guard_command": self.GUARDED_COMMAND}))
+        self.assertEqual(code, 0, out)
+        self.assertIn("guard: pass (作業ツリーの実装)", out)
+        self.assertIn("checked: AC なし", out)
+        code, answer = run("report", str(self.root))
+        self.assertEqual(code, 0, answer)
+        self.assertIn("実装: 作業ツリーの実装で、渡した check_command と guard_command が通った", answer)
+
+    def test_worktree_without_criteria_refuses_an_implementation_that_breaks_the_existing_test(self):
+        self.guarded_plan_with_implementation(("src/a.js", "export const f = () => 1;\n"))
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": [], "worktree": True, "guard_command": self.GUARDED_COMMAND}))
+        self.assertEqual(code, 1)
+        self.assertIn("guard: 既存のテスト test/guarded.test.js が作業ツリーの実装で落ちた", out)
+
+    def test_worktree_without_criteria_asks_for_a_guard_command_when_the_residual_risks_name_an_existing_test(self):
+        self.guarded_plan_with_implementation(("src/b.js", "export const g = () => 'changed';\n"))
         code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": [], "worktree": True}))
         self.assertEqual(code, 1)
-        self.assertIn("spec: AC が 0 件の計画には worktree を渡さない", out)
+        self.assertIn("guard: 残ったリスクの表の既存のテストと実装のテストを実装のある tree で流すコマンドを `guard_command` に渡す", out)
+
+    def test_worktree_without_criteria_runs_the_check_command(self):
+        self.guarded_plan_with_implementation(("src/b.js", "export const g = () => 'changed';\n"))
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": [], "worktree": True, "guard_command": self.GUARDED_COMMAND, "check_command": "exit 3"}))
+        self.assertEqual(code, 1)
+        self.assertIn("check: check_command が exit 3 で落ちた", out)
+
+    IMPLEMENTED_PLAN = NO_CRITERIA_PLAN + "\n### 残ったリスクの表\n\n| リスク | 守る先 |\n|---|---|\n| f が 1 を返さない | 実装のテスト: f を呼ぶと 1 を返す |\n"
+    IMPLEMENTED_TEST = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { f } from '../src/a.js';\ntest('f returns 1', () => assert.equal(f(), 1));\n"
+    IMPLEMENTED_COMMAND = "node --test --test-reporter=junit --test-reporter-destination={report} test/impl.test.js"
+
+    def test_worktree_without_criteria_runs_the_implementation_tests_of_the_residual_risks(self):
+        self.repo.write("plan.md", self.IMPLEMENTED_PLAN)
+        self.repo.write("src/a.js", "export const f = () => 1;\n")
+        self.repo.write("test/impl.test.js", self.IMPLEMENTED_TEST)
+        given = [{"risk": "f が 1 を返さない", "file": "test/impl.test.js", "name": "f returns 1"}]
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": [], "worktree": True, "guard_command": self.IMPLEMENTED_COMMAND, "impl_tests": given}))
+        self.assertEqual(code, 0, out)
+        code, answer = run("report", str(self.root))
+        self.assertIn("f が 1 を返さない: test/impl.test.js「f returns 1」", answer)
+
+    def test_worktree_without_criteria_refuses_a_residual_risk_without_its_implementation_test(self):
+        self.repo.write("plan.md", self.IMPLEMENTED_PLAN)
+        self.repo.write("src/a.js", "export const f = () => 1;\n")
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": [], "worktree": True}))
+        self.assertEqual(code, 1)
+        self.assertIn("impl_tests: 残ったリスクの表の「f が 1 を返さない」を守る実装のテストの対応が無い", out)
+
+    def test_worktree_without_criteria_refuses_a_working_tree_without_an_implementation(self):
+        for path in ("test/a.rule.test.js", "test/a.keep.test.js", "test/golden/g.txt", "test/harness/app.js"):
+            (self.root / path).unlink()
+        self.repo.write("plan.md", self.NO_CRITERIA_PLAN)
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": [], "worktree": True}))
+        self.assertEqual(code, 1)
+        self.assertIn("worktree: 計画の外に変更が無い", out)
 
     def test_check_without_criteria_refuses_an_existing_test_guard_missing_at_head(self):
         self.repo.write("plan.md", self.NO_CRITERIA_PLAN + "\n### 残ったリスク\n\n| リスク | 守る先 |\n|---|---|\n| 次の版上げで実行時の import が戻る | 既存のテスト: test/none.test.js |\n")
