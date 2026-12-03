@@ -711,12 +711,13 @@ def place_findings(repo, paths, new_dirs):
     return errors
 
 
-def existing_findings(repo, paths, rewrites):
+def existing_findings(repo, paths, rewrites, worktree):
+    declared = "要求が既存のテストの固定する振る舞いを変えるときと、実装の後のレビューが振る舞いを変えずに整理したときだけ" if worktree else "要求が既存のテストの固定する振る舞いを変えるときだけ"
     errors = []
     for path in paths:
         added, removed = line_changes(repo, path)
         if removed and path not in rewrites:
-            errors.append(f"existing: {path} の既存の行を {len(removed)} 行、変えるか消している (最初の行: {removed[0].strip()})。既存のテストと補助には足すだけにする (import の行は数えない)。要求が既存のテストの固定する振る舞いを変えるときだけ、標準入力の JSON の \"rewrites\" に file と理由を挙げる")
+            errors.append(f"existing: {path} の既存の行を {len(removed)} 行、変えるか消している (最初の行: {removed[0].strip()})。既存のテストと補助には足すだけにする (import の行は数えない)。{declared}、標準入力の JSON の \"rewrites\" に file と理由を挙げる")
         if any(AC_ID.search(line) for line in added):
             errors.append(f"tests: {path} に AC-ID を書かない (AC との対応は標準入力の JSON で渡す)")
     return errors
@@ -780,7 +781,7 @@ def examine(repo, spec_text):
     errors.extend(f"implemented: {ac} はテストを対応させた `[規則]` の基準でない" for ac in implemented if kinds.get(ac, "rule") != "rule" or ac not in {test["ac"] for test in mapping})
     root = Path(repo).resolve()
     written = [path for path in files if (root / path).resolve() != plan.resolve()]
-    errors += place_findings(repo, written, new_dirs) + existing_findings(repo, written, rewrites)
+    errors += place_findings(repo, written, new_dirs) + existing_findings(repo, written, rewrites, worktree)
     if spike:
         errors.extend(spike_findings(repo, spike, files))
         if not errors:

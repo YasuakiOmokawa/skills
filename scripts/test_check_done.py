@@ -900,6 +900,22 @@ class CheckCommandTest(unittest.TestCase):
         self.assertNotIn("直近の check が落ちた", answer)
         self.assertIn("テストを確かめた AC: AC-001, AC-002", answer)
 
+    def test_worktree_points_a_changed_existing_line_to_a_declared_cleanup_and_the_report_lists_it(self):
+        self.commit_old_test()
+        self.repo.write("test/old.test.js", self.OLD_TEST.replace("existing, true", "existing, !false") + self.APPENDED_RULE)
+        code, out = self.check_old_test()
+        self.assertIn("existing: test/old.test.js の既存の行を 1 行", out)
+        self.assertNotIn("実装の後のレビュー", out)
+        self.implement_in_the_working_tree()
+        code, out = self.check_old_test(worktree=True)
+        self.assertEqual(code, 1)
+        self.assertIn("existing: test/old.test.js の既存の行を 1 行", out)
+        self.assertIn("実装の後のレビューが振る舞いを変えずに整理したとき", out)
+        code, out = self.check_old_test(worktree=True, rewrites=[{"file": "test/old.test.js", "reason": "実装の後のレビューで期待の書き方をそろえた"}])
+        self.assertEqual(code, 0, out)
+        code, answer = run("report", str(self.root))
+        self.assertIn("書き直した既存のテスト:\ntest/old.test.js: 実装の後のレビューで期待の書き方をそろえた\n", answer)
+
     def test_spike_without_a_deviation_declaration_is_refused(self):
         code, out = self.check(spike=self.spike_patch(), deviations=None)
         self.assertEqual(code, 1)
