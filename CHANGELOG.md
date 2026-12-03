@@ -5,6 +5,16 @@ All notable changes to omokawa-skills will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v22.3.0 - 2026-12-03
+
+### Changed
+
+- **`check_done.py check` (AC が 0 件の計画も、実装の後に残ったリスクの表のテストを流す):** `"tests": []` に `"worktree": true` を渡すと、`check_command` と、`guard_command` で残ったリスクの表の `既存のテスト:` のファイルと `impl_tests` を、実装のある作業ツリーで流す。`既存のテスト:` の行か `impl_tests` があるのに `guard_command` が無いとき、`実装のテスト:` の行に `impl_tests` の対応が無いとき、計画の外に変更が無いときは拒む。`report` は「実装: 作業ツリーの実装で、渡した check_command と guard_command が通った」と出す。直す前は、AC が 0 件の計画に `worktree` を渡すと拒んでいた。一方 `acceptance-tests.md` の「実装を終えたとき」は、計画を問わず `worktree` で流し直すよう書いていた。taimei の #727 (AC が 0 件で、残ったリスクの表に `既存のテスト:` の行がある計画) で、文書どおりに流して拒まれ、`worktree` を外して流し直した。v22.2.0 の残る制限 (AC が 0 件の計画では `既存のテスト:` を実装のある tree で流す手段が無い) も、これで閉じる。`spike` と `implemented` は今までどおり拒み、`guard_command` と `impl_tests` は `worktree` が無ければ拒む。
+- **`define-done` 6.4.0:** `acceptance-tests.md` の「実装を終えたとき」を「`"worktree": true` を足して流し直す (`spike` は外す。AC が 0 件の計画も同じ)」にし、AC が 0 件の計画に渡す JSON の説明を「実装の前の `check` は計画だけを確かめる」にした。
+- **eval:** `check_done.py` の unit test は 8 件を足して 145 件 (7 件は直す前の script で落ちる。残る 1 件は、実装の前に `guard_command` を拒むことの番)。既存の「AC が 0 件の計画は無視する鍵を拒む」は、`worktree` の代わりに `spike` で確かめる形に直した。
+- **eval (測っていないもの):** case と grader は変えず、suite は回していない。変えたのは AC が 0 件の計画を実装の後に流し直す経路で、実装まで進む case が eval に無いため。
+- **移行:** AC が 0 件の計画を実装の後に流し直すときは、`"worktree": true` を足し、残ったリスクの表に `既存のテスト:` か `実装のテスト:` の行があれば `guard_command` (と `impl_tests`) も渡す。
+
 ## v22.2.0 - 2026-12-02
 
 ### Changed
