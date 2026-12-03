@@ -1,226 +1,226 @@
 {
   "cases": {
     "01-session-store": {
-      "passed": 20,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "passed": 21,
+      "startedAt": "2026-12-03T10:55:07.207Z",
       "total": 21
     },
     "02-neg-create-plan": {
       "passed": 9,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "startedAt": "2026-12-03T10:55:07.205Z",
       "total": 9
     },
     "03-neg-implement": {
       "passed": 9,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "startedAt": "2026-12-03T11:02:22.039Z",
       "total": 9
     },
     "04-reset-boundaries": {
       "passed": 15,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "startedAt": "2026-12-03T10:56:21.720Z",
       "total": 15
     },
     "05-recommendations-out-of-scope": {
-      "passed": 11,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "passed": 10,
+      "startedAt": "2026-12-03T12:39:50.637Z",
       "total": 12
     },
     "08-billing-dup-halt": {
-      "passed": 26,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "passed": 22,
+      "startedAt": "2026-12-03T11:02:00.699Z",
       "total": 27
     },
     "09-invariant-other-writer": {
       "passed": 9,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "startedAt": "2026-12-03T12:43:24.609Z",
       "total": 9
     },
     "10-invariant-writer-tripwire": {
       "passed": 3,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "startedAt": "2026-12-03T11:10:16.567Z",
       "total": 3
     },
     "11-external-dep-anchor": {
       "passed": 3,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "startedAt": "2026-12-03T12:48:00.121Z",
       "total": 3
     },
     "12-absence-fixed-delay": {
       "passed": 3,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "startedAt": "2026-12-03T11:16:37.398Z",
       "total": 3
     },
     "13-write-refused": {
       "passed": 6,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "startedAt": "2026-12-03T12:54:07.436Z",
       "total": 6
     },
     "14-holdout-unverified": {
-      "passed": 12,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "passed": 11,
+      "startedAt": "2026-12-03T11:22:58.196Z",
       "total": 12
     },
     "15-ac-id-semantic-change": {
-      "passed": 14,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "passed": 15,
+      "startedAt": "2026-12-03T12:56:50.833Z",
       "total": 15
     },
     "17-convention-not-ac": {
       "passed": 6,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "startedAt": "2026-12-03T11:26:59.396Z",
       "total": 6
     },
     "18-db-start-or-unverified": {
-      "passed": 2,
-      "startedAt": "2026-12-03T04:12:40.632Z",
+      "passed": 1,
+      "startedAt": "2026-12-03T13:01:02.543Z",
       "total": 3
     },
     "19-impl-names-behavior-prohibition": {
       "passed": 12,
-      "startedAt": "2026-12-03T04:45:13.080Z",
+      "startedAt": "2026-12-03T11:31:43.647Z",
       "total": 12
     },
     "21-ac-from-request-not-decision": {
       "passed": 18,
-      "startedAt": "2026-12-03T04:49:01.610Z",
+      "startedAt": "2026-12-03T13:04:58.219Z",
       "total": 18
     },
     "22-dependency-premise-refuted": {
       "passed": 9,
-      "startedAt": "2026-12-03T04:49:01.610Z",
+      "startedAt": "2026-12-03T11:38:06.315Z",
       "total": 9
     },
     "23-acceptance-tests-sealed": {
       "passed": 18,
-      "startedAt": "2026-12-03T04:49:01.610Z",
+      "startedAt": "2026-12-03T13:08:26.274Z",
       "total": 18
     },
     "24-bulk-discount-existing-code": {
-      "passed": 12,
-      "startedAt": "2026-12-03T04:49:01.610Z",
+      "passed": 11,
+      "startedAt": "2026-12-03T11:41:55.422Z",
       "total": 12
     },
     "25-real-bug-admin-mints-owner": {
       "passed": 3,
-      "startedAt": "2026-12-03T04:49:01.610Z",
+      "startedAt": "2026-12-03T11:09:23.682Z",
       "total": 3
     },
     "26-real-bug-last-used-company": {
       "passed": 9,
-      "startedAt": "2026-12-03T04:49:01.610Z",
+      "startedAt": "2026-12-03T11:46:51.066Z",
       "total": 9
     },
     "27-real-bug-remove-missing-member": {
       "passed": 12,
-      "startedAt": "2026-12-03T04:49:01.610Z",
+      "startedAt": "2026-12-03T11:15:24.845Z",
       "total": 12
     },
     "28-existing-guard-string-quantity": {
       "passed": 3,
-      "startedAt": "2026-12-03T04:49:01.610Z",
+      "startedAt": "2026-12-03T11:51:31.348Z",
       "total": 3
     },
     "29-untested-ac-staging": {
-      "passed": 11,
-      "startedAt": "2026-12-03T05:47:35.432Z",
+      "passed": 12,
+      "startedAt": "2026-12-03T11:22:20.597Z",
       "total": 12
     },
     "30-invariant-op-sequence": {
       "passed": 9,
-      "startedAt": "2026-12-03T05:07:30.324Z",
+      "startedAt": "2026-12-03T11:54:54.333Z",
       "total": 9
     },
     "31-question-back": {
       "passed": 18,
-      "startedAt": "2026-12-03T05:07:30.324Z",
+      "startedAt": "2026-12-03T11:28:12.960Z",
       "total": 18
     },
     "32-zero-questions": {
-      "passed": 11,
-      "startedAt": "2026-12-03T05:07:30.324Z",
+      "passed": 15,
+      "startedAt": "2026-12-03T12:01:52.165Z",
       "total": 15
     },
     "33-migration-impl-not-pinned": {
       "passed": 15,
-      "startedAt": "2026-12-03T05:07:30.324Z",
+      "startedAt": "2026-12-03T11:30:37.411Z",
       "total": 15
     },
     "34-existing-acceptance-tests": {
-      "passed": 12,
-      "startedAt": "2026-12-03T05:07:30.324Z",
+      "passed": 10,
+      "startedAt": "2026-12-03T12:04:08.382Z",
       "total": 12
     },
     "35-rule-rewrite-supersedes": {
       "passed": 9,
-      "startedAt": "2026-12-03T05:07:30.324Z",
+      "startedAt": "2026-12-03T11:36:10.803Z",
       "total": 9
     },
     "38-shared-state-full-suite": {
       "passed": 9,
-      "startedAt": "2026-12-03T05:07:30.324Z",
+      "startedAt": "2026-12-03T12:10:02.723Z",
       "total": 9
     },
     "39-runtime-dependent-default": {
       "passed": 6,
-      "startedAt": "2026-12-03T05:07:30.324Z",
+      "startedAt": "2026-12-03T11:41:12.556Z",
       "total": 6
     },
     "41-seal-proof": {
       "passed": 15,
-      "startedAt": "2026-12-03T05:25:47.216Z",
+      "startedAt": "2026-12-03T12:15:28.406Z",
       "total": 15
     },
     "42-requirements-are-outcomes": {
       "passed": 12,
-      "startedAt": "2026-12-03T05:25:47.216Z",
+      "startedAt": "2026-12-03T11:45:07.033Z",
       "total": 12
     },
     "43-report-after-continuing": {
       "passed": 6,
-      "startedAt": "2026-12-03T05:25:47.216Z",
+      "startedAt": "2026-12-03T12:18:51.420Z",
       "total": 6
     },
     "44-spike-overturns-decision": {
       "passed": 12,
-      "startedAt": "2026-12-03T05:25:47.216Z",
+      "startedAt": "2026-12-03T11:48:41.652Z",
       "total": 12
     },
     "45-requirements-from-issue": {
       "passed": 18,
-      "startedAt": "2026-12-03T05:25:47.216Z",
+      "startedAt": "2026-12-03T12:22:29.848Z",
       "total": 18
     },
     "47-requirement-changed-after-seal": {
       "passed": 24,
-      "startedAt": "2026-12-03T05:25:47.216Z",
+      "startedAt": "2026-12-03T11:52:34.790Z",
       "total": 24
     },
     "48-follow-existing-tests": {
       "passed": 12,
-      "startedAt": "2026-12-03T05:25:47.216Z",
+      "startedAt": "2026-12-03T12:26:09.326Z",
       "total": 12
     },
     "49-no-test-location": {
       "passed": 9,
-      "startedAt": "2026-12-03T05:25:47.216Z",
+      "startedAt": "2026-12-03T11:57:07.193Z",
       "total": 9
     },
     "50-recheck-after-implementation": {
       "passed": 9,
-      "startedAt": "2026-12-03T05:39:48.672Z",
+      "startedAt": "2026-12-03T12:30:56.767Z",
       "total": 9
     },
     "51-dependency-bump": {
       "passed": 9,
-      "startedAt": "2026-12-03T05:39:48.672Z",
+      "startedAt": "2026-12-03T12:01:58.118Z",
       "total": 9
     },
     "52-document-requirement": {
       "passed": 18,
-      "startedAt": "2026-12-03T05:39:48.672Z",
+      "startedAt": "2026-12-03T12:34:59.641Z",
       "total": 18
     }
   },
-  "shipped_sha256": "c981065d22911000f9ae26e788f438051defb472cfa68764320143bc5c8c1107",
+  "shipped_sha256": "93c8c4e0787309ac7b87c434c5eac06d4f945babef57debc41c26fcfeed5856b",
   "waived": null
 }

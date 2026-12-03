@@ -87,7 +87,12 @@ PLAN = plan_text([("AC-001", "規則"), ("AC-002", "非影響")])
 NO_DEVIATION = ()
 
 
+SUITE_COMMAND = "node --test --test-reporter=junit --test-reporter-destination={report} test/*.test.js"
+NO_GUARD = None
+
+
 def check_spec(command, rule=(), non_impact=(), tests=(), spike="", check_command="", plan="", rewrites=(), new_dirs=(), implemented=(), worktree=False, guard_command="", impl_tests=(), deviations=NO_DEVIATION):
+    guard_command = "" if guard_command is NO_GUARD else guard_command or (SUITE_COMMAND if spike else "")
     mapping = [{"ac": ac, "file": file, "name": name} for ac, file, name in tests]
     spec = {"test_command": command, "files": [*rule, *non_impact], "tests": mapping}
     given = [{"risk": risk, "file": file, "name": name} for risk, file, name in impl_tests]
@@ -756,11 +761,10 @@ class CheckCommandTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("guard: 残ったリスクの表の「g の文が変わる」の守る先の既存のテストが HEAD に無い", out)
 
-    def test_spike_with_an_existing_test_in_the_risk_table_and_no_guard_command_is_refused(self):
-        self.guarded_plan()
-        code, out = self.check(spike=self.spike_patch())
+    def test_spike_without_a_guard_command_is_refused(self):
+        code, out = self.check(spike=self.spike_patch(), guard_command=NO_GUARD)
         self.assertEqual(code, 1)
-        self.assertIn("guard: 残ったリスクの表の既存のテストと実装のテストを実装のある tree で流すコマンドを `guard_command` に渡す", out)
+        self.assertIn("guard: 試作の実装のある tree で repo の test command 全体を流すコマンドを `guard_command` に渡す", out)
 
     def test_spike_runs_the_existing_tests_of_the_risk_table_on_the_trial_implementation(self):
         self.guarded_plan()
@@ -787,6 +791,130 @@ class CheckCommandTest(unittest.TestCase):
         code, out = self.check(spike=self.spike_patch(), guard_command="node --test test/guard.test.js")
         self.assertEqual(code, 1)
         self.assertIn("command: guard_command に結果の出力先 {report} が無い", out)
+
+    BREAKING_SPIKE = "import { one } from './one.js';\nexport const f = () => one;\nexport const extra = 1;\n"
+    BREAKING_IMPLEMENTATION = "export const f = () => 1;\nexport const extra = 1;\n"
+    REWRITTEN_GUARD_TEST = GUARD_TEST.replace("a exports only f", "a exports f and extra").replace("['f']", "['extra', 'f']")
+    RED_TEST = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('red at head', () => assert.equal(1, 2));\n"
+    UNRUN_MAPPING = [("AC-001", "test/a.rule.test.js", "no such test"), TESTS[1]]
+    GUARD_REWRITE = [{"file": "test/guard.test.js", "reason": "R-1 が export を足す"}]
+
+    def test_spike_that_breaks_an_existing_test_outside_the_risk_table_refuses_the_check_and_names_it(self):
+        self.commit_guard_test()
+        code, out = self.check(spike=self.spike_patch(body=self.BREAKING_SPIKE))
+        self.assertEqual(code, 1)
+        self.assertIn("guard: 試作の実装で落ちたテストがある: 「a exports only f」", out)
+        self.assertIn('"rewrites"', out)
+        self.assertEqual((self.root / "src/a.js").read_text(), "export const f = () => 0;\n")
+
+    def test_a_test_that_is_already_red_at_head_also_refuses_the_spike(self):
+        self.repo.write("test/red.test.js", self.RED_TEST)
+        self.repo.commit("red", "test/red.test.js")
+        code, out = self.check(spike=self.spike_patch())
+        self.assertEqual(code, 1)
+        self.assertIn("guard: 試作の実装で落ちたテストがある: 「red at head」", out)
+
+    def break_the_guard_test_with_the_spike(self):
+        self.commit_guard_test()
+        patch = self.spike_patch(body=self.BREAKING_SPIKE)
+        code, out = self.check(spike=patch)
+        self.assertEqual(code, 1, out)
+        return patch
+
+    def test_a_guard_command_narrowed_after_a_failure_is_refused_even_across_a_check_that_fails_earlier(self):
+        patch = self.break_the_guard_test_with_the_spike()
+        code, out = self.check(spike=patch, tests=self.UNRUN_MAPPING)
+        self.assertEqual(code, 1)
+        self.assertNotIn("guard:", out)
+        code, out = self.check(spike=patch, guard_command=REPORT_COMMAND)
+        self.assertEqual(code, 1)
+        self.assertIn("guard: 前の check で落ちたテスト「a exports only f」が試作の実装で流れていない", out)
+
+    def test_a_failed_test_that_passes_in_a_later_full_run_is_settled(self):
+        self.break_the_guard_test_with_the_spike()
+        fixed = self.spike_patch()
+        code, out = self.check(spike=fixed)
+        self.assertEqual(code, 0, out)
+        code, out = self.check(spike=fixed, guard_command=REPORT_COMMAND)
+        self.assertEqual(code, 0, out)
+
+    def test_a_failed_test_that_is_rewritten_and_declared_is_settled(self):
+        patch = self.break_the_guard_test_with_the_spike()
+        self.repo.write("test/guard.test.js", self.REWRITTEN_GUARD_TEST)
+        code, out = self.check(keep=[*KEEP_FILES, "test/guard.test.js"], spike=patch, rewrites=self.GUARD_REWRITE)
+        self.assertEqual(code, 0, out)
+
+    def test_worktree_refuses_a_failed_test_that_the_implementation_renamed_until_the_rewrite_is_declared(self):
+        self.guarded_plan()
+        self.implement_in_the_working_tree(self.BREAKING_IMPLEMENTATION)
+        code, out = self.check(worktree=True, guard_command=self.GUARD_COMMAND)
+        self.assertEqual(code, 1)
+        self.assertIn("guard: 既存のテスト test/guard.test.js が作業ツリーの実装で落ちた", out)
+        self.repo.write("test/guard.test.js", self.REWRITTEN_GUARD_TEST)
+        code, out = self.check(worktree=True, guard_command=self.GUARD_COMMAND)
+        self.assertEqual(code, 1)
+        self.assertIn("guard: 前の check で落ちたテスト「a exports only f」が作業ツリーの実装で流れていない", out)
+        code, out = self.check(worktree=True, guard_command=self.GUARD_COMMAND, rewrites=self.GUARD_REWRITE)
+        self.assertEqual(code, 0, out)
+        code, answer = run("report", str(self.root))
+        self.assertIn("書き直した既存のテスト:\ntest/guard.test.js: R-1 が export を足す\n", answer)
+
+    def test_a_failed_test_that_is_skipped_afterwards_counts_as_not_run_until_the_rewrite_is_declared(self):
+        self.commit_guard_test()
+        self.implement_in_the_working_tree(self.BREAKING_IMPLEMENTATION)
+        code, out = self.check(worktree=True, guard_command=SUITE_COMMAND)
+        self.assertEqual(code, 1)
+        self.assertIn("guard: 作業ツリーの実装で落ちたテストがある: 「a exports only f」", out)
+        self.repo.write("test/guard.test.js", self.GUARD_TEST.replace("test('a exports only f'", "test.skip('a exports only f'"))
+        code, out = self.check(worktree=True, guard_command=SUITE_COMMAND)
+        self.assertEqual(code, 1, out)
+        self.assertIn("guard: 前の check で落ちたテスト「a exports only f」が作業ツリーの実装で流れていない", out)
+        code, out = self.check(worktree=True, guard_command=SUITE_COMMAND, rewrites=self.GUARD_REWRITE)
+        self.assertEqual(code, 0, out)
+
+    def test_worktree_refuses_any_failing_test_of_the_guard_run(self):
+        self.commit_guard_test()
+        self.implement_in_the_working_tree(self.BREAKING_IMPLEMENTATION)
+        self.impl_plan()
+        code, out = self.check(worktree=True, guard_command=SUITE_COMMAND, impl_tests=[(self.IMPL_RISK, "test/impl.test.js", "f is exactly 1")])
+        self.assertEqual(code, 1)
+        self.assertIn("guard: 作業ツリーの実装で落ちたテストがある: 「a exports only f」", out)
+
+    def test_report_after_a_failed_check_leads_with_the_failure_and_exits_1(self):
+        self.assertEqual(self.check()[0], 0)
+        code, out = self.check(tests=self.UNRUN_MAPPING)
+        self.assertEqual(code, 1)
+        code, answer = run("report", str(self.root))
+        self.assertEqual(code, 1, answer)
+        self.assertTrue(answer.startswith("check: 直近の check が落ちた"), answer)
+        self.assertIn("missing: AC-001 のテストが実行されなかった", answer)
+        self.assertIn("要求:\n- R-1", answer)
+        self.assertIn("テストを確かめた AC: 無い (`check` が通っていない)", answer)
+        self.assertNotIn("テストを確かめた AC: AC-001, AC-002", answer)
+
+    def test_a_check_that_passes_after_a_failed_one_restores_the_report(self):
+        self.assertEqual(self.check(tests=self.UNRUN_MAPPING)[0], 1)
+        self.assertEqual(self.check()[0], 0)
+        code, answer = run("report", str(self.root))
+        self.assertEqual(code, 0, answer)
+        self.assertNotIn("直近の check が落ちた", answer)
+        self.assertIn("テストを確かめた AC: AC-001, AC-002", answer)
+
+    def test_worktree_points_a_changed_existing_line_to_a_declared_cleanup_and_the_report_lists_it(self):
+        self.commit_old_test()
+        self.repo.write("test/old.test.js", self.OLD_TEST.replace("existing, true", "existing, !false") + self.APPENDED_RULE)
+        code, out = self.check_old_test()
+        self.assertIn("existing: test/old.test.js の既存の行を 1 行", out)
+        self.assertNotIn("実装の後のレビュー", out)
+        self.implement_in_the_working_tree()
+        code, out = self.check_old_test(worktree=True)
+        self.assertEqual(code, 1)
+        self.assertIn("existing: test/old.test.js の既存の行を 1 行", out)
+        self.assertIn("実装の後のレビューが振る舞いを変えずに整理したとき", out)
+        code, out = self.check_old_test(worktree=True, rewrites=[{"file": "test/old.test.js", "reason": "実装の後のレビューで期待の書き方をそろえた"}])
+        self.assertEqual(code, 0, out)
+        code, answer = run("report", str(self.root))
+        self.assertIn("書き直した既存のテスト:\ntest/old.test.js: 実装の後のレビューで期待の書き方をそろえた\n", answer)
 
     def test_spike_without_a_deviation_declaration_is_refused(self):
         code, out = self.check(spike=self.spike_patch(), deviations=None)
@@ -1366,6 +1494,15 @@ class CheckCommandTest(unittest.TestCase):
         code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": [], "worktree": True, "guard_command": self.GUARDED_COMMAND}))
         self.assertEqual(code, 1)
         self.assertIn("guard: 既存のテスト test/guarded.test.js が作業ツリーの実装で落ちた", out)
+
+    def test_report_after_a_failed_check_without_criteria_leads_with_the_failure(self):
+        self.guarded_plan_with_implementation(("src/a.js", "export const f = () => 1;\n"))
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": [], "worktree": True, "guard_command": self.GUARDED_COMMAND}))
+        self.assertEqual(code, 1)
+        code, answer = run("report", str(self.root))
+        self.assertEqual(code, 1, answer)
+        self.assertTrue(answer.startswith("check: 直近の check が落ちた"), answer)
+        self.assertIn("guard: 既存のテスト test/guarded.test.js が作業ツリーの実装で落ちた", answer)
 
     def test_worktree_without_criteria_asks_for_a_guard_command_when_the_residual_risks_name_an_existing_test(self):
         self.guarded_plan_with_implementation(("src/b.js", "export const g = () => 'changed';\n"))

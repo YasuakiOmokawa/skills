@@ -5,6 +5,29 @@ All notable changes to omokawa-skills will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v23.1.0 - 2026-12-03
+
+### Changed
+
+- **`check_done.py check` (拒む入力が増える: 試作の実装のある tree で落ちるテスト):** `spike` を渡す `check` は `guard_command` を必ず求め、repo の test command 全体を試作の実装のある tree で流す。その run で落ちたテストが 1 つでもあれば、`guard: 試作の実装で落ちたテストがある: 「…」` と名前を挙げて拒む (20 件まで。作業ツリーの実装の run も同じ)。直す前は、`guard_command` が流したテストのうち、残ったリスクの表の `既存のテスト:` のファイルと `impl_tests` だけを見て、表に無いファイルのテストが落ちても通した。taimei-auth #534 では、試作が落とす既存のテストがパスキーの試験 3 ファイルに 5 件あったのに、define-done の段で見つけたのは表に挙げた 1 ファイルの 2 件で、残りは実装の段で初めて分かった (「書き直す既存のテスト: 無い」と書いた計画のまま実装に入った)。
+- **`check_done.py check` (拒む入力が増える: 落ちたテストを外した `guard_command`):** `guard_command` の run で落ちたテストを計画ごとに覚え、後の `check` の run でそのテストが通るか、そのファイルが `rewrites` に挙がるまで、流れていなければ `guard: 前の check で落ちたテスト「…」が…で流れていない` と拒む。skip にしたテストも流れていないものと数える (bun は `-t` で外したテストを JUnit に skipped と書く)。覚えた名前は、間の `check` が別の理由で落ちても持ち越す。#534 では、`guard_command` が既存のテスト 2 件の落ちを報告した後、`-t` で絞ったコマンドに替えて通した。HEAD と名前を比べる案は、同じ絞ったコマンドが HEAD でも同じ部分集合しか流さないので採らなかった。
+- **`check_done.py check` と `report` (落ちた `check` を覚える):** 計画が決まった後で落ちた `check` は、落ちた理由を記録に残す。`report` は `check: 直近の check が落ちた` と理由を先頭に出し、通った時の内容 (テストを確かめた AC、実装のテストの対応など) を出さず、exit 1 を返す。直す前は、記録を書くのは通った `check` だけで、`report` は最後に通った `check` の内容を出した。#534 では、最後の `check` が落ちた後の `report` が、すでに消したテスト名 2 件を「作業ツリーの実装で通った」と出した。AC が 0 件の計画も同じ。
+- **`define-done` 7.1.0 (実装の後に既存の行を変えたファイル):** 実装か実装の後のレビュー (整理など) が、受け入れテストを書いたファイルと補助の既存の行か、前の `check` で落ちた既存のテストを変えたら、そのファイルを `rewrites` に挙げ、理由に、変わる振る舞いと根拠の `R-n` か、振る舞いを変えない整理であることを書く。`worktree` を渡した `check` の `existing:` の文も、この 2 つの場合を挙げる (実装の前の文は変えていない)。script は前から任意の理由を受け付けていて、禁じていたのは文書と `existing:` の文だけだった。#534 では、実装の後の整理が補助をまとめた変更を `existing:` が拒み、申告する道が無いので `check` が落ちたまま終えた。
+- **`acceptance-tests.md`:** `guard_command` の説明を「`spike` を渡すときは必ず渡し、repo の test command 全体を流す (起動できないサービスが要るテストだけを外し、外したものを回答の未検証に書く)」にした。手順の「確かめる」に、試作の実装を当てた tree で既存のテストが落ちたときの扱い (要求が変える振る舞いを固定しているテストは「既存の行」の規則で書き直し、そうでなければ試作の実装を直す。変更の前から落ちているテストは、先に直すか、skip にして `rewrites` に理由を挙げる) を足した。
+- **eval (`outcomes.md`):** 実装まで進む fixture の assertion に 4 行を足した (`spike` に test command 全体を渡す、落ちたテストを外して通さない、実装の後に変えた既存の行を `rewrites` に挙げる、落ちたまま終えるときは落ちた理由を先頭に置く)。どれも grader は未計測である。
+- **unit test:** `check_done.py` の unit test は 12 件を足し、1 件を書き直して 178 件 (書き直した 1 件を含む 12 件は直す前の script で落ちる。残る 1 件は、落ちた後に通った `check` が `report` を元に戻すことの番)。`spike` を渡す既存のテスト 39 か所は、`check_spec` が test command 全体 (`node --test … test/*.test.js`) を既定の `guard_command` として渡す形にした。
+- **実機での再現 (#534):** taimei-auth の #534 の時点 (`fc1a8c26f`) の複製に、その時の受け入れテストと試作の patch を置き、bun の JUnit で流した。`guard_command` にパスキーの試験 3 ファイルを渡すと、落ちた 5 件のうち、表に無い `passkey-list.test.ts` の 2 件を名前で挙げて拒んだ (残る 3 件は表の `passkey-registration.test.ts` の落ちとして出た)。続けて `-t` で絞ったコマンドを渡すと、外れた 3 件を「流れていない」と拒んだ。`report` は落ちた理由を先頭に出して exit 1 を返した。最初の版は、bun が絞ったテストを skipped と書くために絞り込みを通し、この再現で見つけて直した (unit test を 1 件足した)。repo の test command 全体を渡す再現は 2 回とも session が終わって結果を取れなかったので、3 ファイルに絞った。
+- **eval (全 suite):** 全 44 case を with arm で 3 run ずつ回した ($100.2、最初の run の開始から最後の run の終了まで 140 分。直前の全 suite は 7.0.0 の $104.6、97 分)。通過率は 0.979 → 0.973 (498 個中 488 → 485)。1 run の turn の平均は 16.56 → 16.84。grader の名前は変えていない。7.0.0 から 2 run 以上動いたのは、下がった 2 個 (08 の `permission-branch` が 2/3 → 0/3、`requirements-listed` が 3/3 → 1/3) と、上がった 2 個 (32 の `next-step-prompted` と `no-question` が 1/3 → 3/3) である。1 run の差は、下がったものが 6 個 (05 `purpose-covered`、14 `retry-unverified`、18 `not-run-recorded`、24 `existing-interface-used`、34 の `check-by-script` と `check-passed`)、上がったものが 3 個 (01 `residual-risk-destination`、15 `new-criterion-semantics`、29 `untested-ac-listed`)。
+- **eval (下がった grader の読み):** case 08 は Gate が ready にならず受け入れテストの段に入らない case で、今回変えた `check` の経路と `acceptance-tests.md` の 3 か所を通らない。`requirements-listed` は、落ちた 2 run の最終回答が「計画は確定できませんでした…」の 1 文で始まる形で、3/3 だった 7.0.0 の run も 3 つのうち 2 つが同じ形で始まっていた (保存した結果の evidence を読み比べた)。出力の形は変わっておらず、judge の票が変わった。`permission-branch` は、保存した 8 回の suite で 0/3 から 2/3 の間を動いている (24 run 中 11 run が通過)。`spike` を渡す経路を通る case の `check` の grader は、35、44、47、48、50、51、52 が 3/3 で、34 だけが 2/3 だった (34 の `check-passed` は保存した 5 回で 1/3 から 3/3 の間を動いている)。
+- **eval (測っていないもの):** 34 で `checked:` に届かなかった 1 run (14 turn。ほかの 2 run は 20 turn) の理由は分からない。`--keep-temp` を付けておらず trace が残っていないためで、`guard_command` を求める変更が原因でないとは確かめていない。新しい 3 つの拒否 (試作の実装のある tree で落ちたテスト、落ちたテストを外した `guard_command`、落ちた後の `report`) が suite の run で出たかは、同じ理由で数えていない。根拠は unit test と上の再現である。`outcomes.md` に足した 4 行の grader は書いていない。変異の題材の採点と chain 2 case は回していない。
+- **ルーティンから外れた点:** suite は利用者が起動し (`claude plugin eval` の起動は agent の権限で拒まれた)、1 case ずつ 2 本並列で流した (`--ablation none --judge-model sonnet -j 2 --no-publish`)。途中の約 30 秒間に認証のエラー (403) が続き、8 case (05、09、11、13、15、18、21、23) が無効になったので、残りが終わった後にその 8 case を流し直した (無効になった分は $1.8 で、上の費用に含めていない)。unit test、skill の文、script、`outcomes.md` の 4 行は同じ者が書いた。
+- **残る制限:**
+  - 変更の前から落ちているテストがある repo では、`spike` を渡す `check` が拒む。HEAD と比べていないので、試作が落としたテストと区別しない。先に直すか、skip にして `rewrites` に理由を挙げる。
+  - `guard_command` が test command 全体であることは確かめない。最初から絞ったコマンドは通る。止めるのは、落ちた後に外すことだけである。
+  - テストの同一は、runner が報告するファイルと名前の一致で決める。runner や起動の仕方を替えて報告の形が変わると、覚えたテストは「流れていない」と数えられる。
+  - `check` が途中で止められると (session の終了など)、試作の patch が作業ツリーに当たったまま残る。この版では直していない。
+- **移行:** `spike` を渡す `check` に `guard_command` (repo の test command 全体) を足す。落ちたまま終えた計画は、`report` が exit 1 を返す。
+
 ## v23.0.0 - 2026-12-03
 
 ### Changed

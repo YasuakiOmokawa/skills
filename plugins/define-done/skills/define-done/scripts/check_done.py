@@ -32,6 +32,8 @@ DEPENDENCY_MANIFEST = re.compile(r"(?:package\.json|package-lock\.json|npm-shrin
 DOCUMENT_FILE = re.compile(r".+\.(?:md|markdown|rst|adoc)")
 FILE_BESIDE_THE_PRODUCT = re.compile(r"(?<![\w.-])(?:[\w./@+-]*\.(?:md|markdown|rst|adoc)|CHANGELOG|README|GLOSSARY|ADR-?\d+|\.github/[\w./@+-]*|dependabot\.ya?ml|bunfig\.toml|(?:docker-)?compose(?:\.[\w-]+)*\.ya?ml|(?:[\w./@+-]*/)?" + DEPENDENCY_MANIFEST.pattern + r")(?![\w-])", re.ASCII)
 SPIKE_RECORD = "define-done-spike-paths"
+FAILED_TESTS_SHOWN = 20
+RUN_STATES = {"pass", "fail"}
 CHECK_RECORD = "define-done-checks"
 PLAN_BASELINE = "Define-Done-Plan-Outside"
 PLAN_BASELINE_LINE = re.compile(rf"^{PLAN_BASELINE}: ([0-9a-f]{{64}})$", re.M)
@@ -360,6 +362,7 @@ def final_answer(plan, checked):
         (REJECTED_DECISIONS, [line for line, _ in table_rows(rejected)[1:]]),
     ]
     lines = [
+        *(["check: 直近の check が落ちた。下の理由を直して流し直す (落ちたまま終えるなら、最終回答に理由を書く)", *checked["failed"]] if checked.get("failed") else []),
         "要求:",
         *[line for line in sections["Requirements"][0].splitlines() if REQUIREMENT_LINE.match(line)],
         f"Gate: {GATE_LINE.findall(review)[0].strip()}",
@@ -602,12 +605,20 @@ def implementation_test_findings(implementation_tests, implementation_risks, com
     return errors
 
 
-def guard_findings(repo, guard_command, guard_files, implementation_tests, tree):
-    if not guard_command or not (guard_files or implementation_tests):
+def test_label(entry):
+    return next((name for name in entry["names"] if name), "")
+
+
+def test_identity(entry):
+    return {"files": entry["files"], "names": entry["names"]}
+
+
+def guard_findings(repo, guard, implementation_tests, tree):
+    if not guard["command"]:
         return []
-    _, output, entries = run_tests(repo, guard_command)
+    _, output, entries = run_tests(repo, guard["command"])
     errors = []
-    for path in guard_files:
+    for path in guard["files"]:
         states = [entry["state"] for entry in entries if in_files(entry, [path])]
         if "fail" in states:
             errors.append(f"guard: 既存のテスト {path} が{tree}で落ちた (実装が既存の保証を壊していないかを確かめる)")
@@ -619,6 +630,19 @@ def guard_findings(repo, guard_command, guard_files, implementation_tests, tree)
             errors.append(f"guard: 実装のテスト「{test['name']}」({test['file']}) が{tree}で実行されなかった (guard_command がそのファイルを流し、テスト名の対応を確かめる)")
         elif any(state != "pass" for state in states):
             errors.append(f"guard: 実装のテスト「{test['name']}」({test['file']}) が{tree}で通らない")
+    failed = [test_identity(entry) for entry in entries if entry["state"] == "fail"]
+    others = [test_label(test) for test in failed if not in_files(test, guard["files"]) and not any(matches(test, given) for given in implementation_tests)]
+    if others:
+        errors.append(f"guard: {tree}で落ちたテストがある: {'; '.join(f'「{name}」' for name in others[:FAILED_TESTS_SHOWN])}{f' ほか {len(others) - FAILED_TESTS_SHOWN} 件' if len(others) > FAILED_TESTS_SHOWN else ''} (要求が変える振る舞いを固定しているテストなら書き直し、標準入力の JSON の \"rewrites\" に file と理由を挙げる。そうでなければ実装が既存の保証を壊している)")
+    unsettled = []
+    for test in unsettled_tests(repo, guard["plan"]):
+        states = {entry["state"] for entry in entries if test_identity(entry) == test}
+        if in_files(test, list(guard["rewrites"])) or states & RUN_STATES == {"pass"}:
+            continue
+        if not states & RUN_STATES:
+            errors.append(f"guard: 前の check で落ちたテスト「{test_label(test)}」が{tree}で流れていない (guard_command を絞らずに流す。そのテストを書き直したか、消したか、skip にしたなら、標準入力の JSON の \"rewrites\" に file と理由を挙げる)")
+        unsettled.append(test)
+    keep_unsettled(repo, guard["plan"], unsettled + [test for test in failed if test not in unsettled])
     if errors:
         print(output[-4000:])
     else:
@@ -634,15 +658,29 @@ def remembered(repo):
         return record, {}
 
 
-def remember(repo, plan, checked):
-    record, known = remembered(repo)
-    key = str(plan.resolve())
-    known.pop(key, None)
-    known[key] = checked
+def write_record(record, known):
     try:
         record.write_text(json.dumps(known, ensure_ascii=False), encoding="utf-8")
     except OSError:
         pass
+
+
+def remember(repo, plan, checked):
+    record, known = remembered(repo)
+    key = str(plan.resolve())
+    unsettled = known.pop(key, {}).get("unsettled")
+    known[key] = {**checked, **({"unsettled": unsettled} if unsettled else {})}
+    write_record(record, known)
+
+
+def unsettled_tests(repo, plan):
+    return remembered(repo)[1].get(str(plan.resolve()), {}).get("unsettled", [])
+
+
+def keep_unsettled(repo, plan, unsettled):
+    record, known = remembered(repo)
+    known.setdefault(str(plan.resolve()), {})["unsettled"] = unsettled
+    write_record(record, known)
 
 
 def ran_names(entries, path):
@@ -673,12 +711,13 @@ def place_findings(repo, paths, new_dirs):
     return errors
 
 
-def existing_findings(repo, paths, rewrites):
+def existing_findings(repo, paths, rewrites, worktree):
+    declared = "要求が既存のテストの固定する振る舞いを変えるときと、実装の後のレビューが振る舞いを変えずに整理したときだけ" if worktree else "要求が既存のテストの固定する振る舞いを変えるときだけ"
     errors = []
     for path in paths:
         added, removed = line_changes(repo, path)
         if removed and path not in rewrites:
-            errors.append(f"existing: {path} の既存の行を {len(removed)} 行、変えるか消している (最初の行: {removed[0].strip()})。既存のテストと補助には足すだけにする (import の行は数えない)。要求が既存のテストの固定する振る舞いを変えるときだけ、標準入力の JSON の \"rewrites\" に file と理由を挙げる")
+            errors.append(f"existing: {path} の既存の行を {len(removed)} 行、変えるか消している (最初の行: {removed[0].strip()})。既存のテストと補助には足すだけにする (import の行は数えない)。{declared}、標準入力の JSON の \"rewrites\" に file と理由を挙げる")
         if any(AC_ID.search(line) for line in added):
             errors.append(f"tests: {path} に AC-ID を書かない (AC との対応は標準入力の JSON で渡す)")
     return errors
@@ -689,10 +728,17 @@ def noted(entries, key):
 
 
 def check(repo, spec_text):
+    plan, errors = examine(repo, spec_text)
+    if plan and errors:
+        remember(repo, plan, {"failed": errors})
+    return errors
+
+
+def examine(repo, spec_text):
     try:
         spec = json.loads(spec_text)
     except json.JSONDecodeError as exc:
-        return [f"spec: 標準入力の JSON を読めない ({exc})"]
+        return None, [f"spec: 標準入力の JSON を読めない ({exc})"]
     test_command, check_command, spike = str(spec.get("test_command") or ""), str(spec.get("check_command") or ""), str(spec.get("spike") or "")
     files = list(dict.fromkeys(spec.get("files") or []))
     mapping = [{"ac": str(test.get("ac", "")), "file": str(test.get("file", "")), "name": str(test.get("name", ""))} for test in spec.get("tests") or []]
@@ -724,18 +770,18 @@ def check(repo, spec_text):
     for key, reasons in (("rewrites", rewrites), ("new_dirs", new_dirs)):
         errors.extend(f"{key}: {target or '名前の無い項目'} の理由が無い" for target, reason in reasons.items() if not target or not reason)
     if errors:
-        return errors
+        return None, errors
     plan, errors = locate_plan(repo, str(spec.get("plan") or ""), files)
     if errors:
-        return errors
+        return None, errors
     errors, kinds = plan_findings(plan, {test["ac"] for test in mapping})
     if not mapping and not errors:
         ignored = [key for key in ("spike", "implemented", *(() if worktree else ("guard_command", "impl_tests"))) if spec.get(key)]
-        return without_criteria(repo, plan, files, ignored, worktree, check_command, guard_command, implementation_tests)
+        return plan, without_criteria(repo, plan, files, ignored, worktree, check_command, {"command": guard_command, "rewrites": rewrites}, implementation_tests)
     errors.extend(f"implemented: {ac} はテストを対応させた `[規則]` の基準でない" for ac in implemented if kinds.get(ac, "rule") != "rule" or ac not in {test["ac"] for test in mapping})
     root = Path(repo).resolve()
     written = [path for path in files if (root / path).resolve() != plan.resolve()]
-    errors += place_findings(repo, written, new_dirs) + existing_findings(repo, written, rewrites)
+    errors += place_findings(repo, written, new_dirs) + existing_findings(repo, written, rewrites, worktree)
     if spike:
         errors.extend(spike_findings(repo, spike, files))
         if not errors:
@@ -745,7 +791,9 @@ def check(repo, spec_text):
         review = plan_sections(plan.read_text(encoding="utf-8"))["MECE Review"][0]
         found, guard_files, implementation_risks = guarded_risks(repo, review)
         errors += found + decision_findings(review, deviations) + implementation_test_findings(implementation_tests, implementation_risks, worktree)
-        if not guard_command and ((spike or worktree) and guard_files or worktree and implementation_tests):
+        if spike and not guard_command:
+            errors.append(f"guard: 試作の実装のある tree で repo の test command 全体を流すコマンドを `guard_command` に渡す (試作が落とす既存のテストを、実装の前にすべて見つける。結果を {REPORT_PLACEHOLDER} に JUnit XML か RSpec の JSON で書く)")
+        elif worktree and not guard_command and (guard_files or implementation_tests):
             errors.append(f"guard: 残ったリスクの表の既存のテストと実装のテストを実装のある tree で流すコマンドを `guard_command` に渡す (結果を {REPORT_PLACEHOLDER} に JUnit XML か RSpec の JSON で書く)")
         if worktree:
             errors += unwritten_document_findings(repo, review, files)
@@ -753,9 +801,9 @@ def check(repo, spec_text):
     if worktree and not errors and not aside.paths:
         errors.append("worktree: 渡したファイルの外に変更が無い (実装が作業ツリーに無い。実装が HEAD に入っているなら `worktree` を渡さず、標準入力の JSON の \"implemented\" に基準を挙げる)")
     if errors:
-        return errors
+        return plan, errors
     new_files = [path for path in written if not tracked_at_head(repo, path)]
-    guard = {"command": guard_command, "files": guard_files, "tests": implementation_tests}
+    guard = {"command": guard_command, "files": guard_files, "tests": implementation_tests, "plan": plan, "rewrites": rewrites}
     try:
         proved, passing = {}, set()
         if worktree:
@@ -782,10 +830,10 @@ def check(repo, spec_text):
         for error in aside.restore():
             print(error)
         raise
-    return errors + aside.restore()
+    return plan, errors + aside.restore()
 
 
-def without_criteria(repo, plan, files, ignored, worktree, check_command, guard_command, implementation_tests):
+def without_criteria(repo, plan, files, ignored, worktree, check_command, guard, implementation_tests):
     sections = plan_sections(plan.read_text(encoding="utf-8"))
     if CRITERION_LINE.findall(sections["Acceptance Criteria"][0]):
         return ["tests: AC とテストの対応が無い"]
@@ -797,14 +845,14 @@ def without_criteria(repo, plan, files, ignored, worktree, check_command, guard_
     errors += found
     if worktree and not errors:
         errors += implementation_test_findings(implementation_tests, implementation_risks, True)
-        if not guard_command and (guard_files or implementation_tests):
+        if not guard["command"] and (guard_files or implementation_tests):
             errors.append(f"guard: 残ったリスクの表の既存のテストと実装のテストを実装のある tree で流すコマンドを `guard_command` に渡す (結果を {REPORT_PLACEHOLDER} に JUnit XML か RSpec の JSON で書く)")
         if not errors and not outside_paths(repo, files):
             errors.append("worktree: 計画の外に変更が無い (実装が作業ツリーに無い。実装が HEAD に入っているなら `worktree` を渡さない)")
         if not errors:
             errors += unwritten_document_findings(repo, sections["MECE Review"][0], files)
     if worktree and not errors:
-        errors = (run_check(repo, check_command) if check_command else []) or guard_findings(repo, guard_command, guard_files, implementation_tests, "作業ツリーの実装")
+        errors = (run_check(repo, check_command) if check_command else []) or guard_findings(repo, {**guard, "files": guard_files, "plan": plan}, implementation_tests, "作業ツリーの実装")
     if errors:
         return errors
     print("checked: AC なし")
@@ -833,7 +881,7 @@ def worktree_findings(repo, test_command, new_files, mapping, kinds, check_comma
         return errors, trial["outcomes"]
     errors = run_check(repo, check_command) if check_command else []
     if not errors:
-        errors = guard_findings(repo, guard["command"], guard["files"], guard["tests"], "作業ツリーの実装")
+        errors = guard_findings(repo, guard, guard["tests"], "作業ツリーの実装")
     if not errors:
         errors = document_findings(repo, changed, trial["outcomes"], test_command, new_files, mapping, kinds, guard["tests"])
     return errors, trial["outcomes"]
@@ -899,7 +947,7 @@ def check_in_tree(repo, aside, test_command, new_files, mapping, kinds, spike, c
             elif check_command:
                 errors = run_check(repo, check_command)
             if not errors:
-                errors = guard_findings(repo, guard["command"], guard["files"], [], "試作の実装")
+                errors = guard_findings(repo, guard, [], "試作の実装")
             if not errors:
                 errors = document_findings(repo, patch_paths(git(repo, "apply", "--numstat", patch)), proved, test_command, new_files, mapping, kinds, guard["tests"])
         finally:
@@ -942,7 +990,7 @@ def report(repo, named_plan):
         print("\n".join(final_answer(Path(key), known.get(key, {}))))
     except (OSError, KeyError, IndexError):
         return [f"plan: 計画 {key} から最終回答を組み立てられない (4 節と `- Gate:` の行を確かめる)"]
-    return []
+    return ["report: 直近の `check` が落ちている (先頭の理由を直して流し直す)"] if known.get(key, {}).get("failed") else []
 
 
 def main(argv=None, stdin=None):
