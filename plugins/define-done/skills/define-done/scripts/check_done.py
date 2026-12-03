@@ -360,6 +360,7 @@ def final_answer(plan, checked):
         (REJECTED_DECISIONS, [line for line, _ in table_rows(rejected)[1:]]),
     ]
     lines = [
+        *(["check: 直近の check が落ちた。下の理由を直して流し直す (落ちたまま終えるなら、最終回答に理由を書く)", *checked["failed"]] if checked.get("failed") else []),
         "要求:",
         *[line for line in sections["Requirements"][0].splitlines() if REQUIREMENT_LINE.match(line)],
         f"Gate: {GATE_LINE.findall(review)[0].strip()}",
@@ -689,10 +690,17 @@ def noted(entries, key):
 
 
 def check(repo, spec_text):
+    plan, errors = examine(repo, spec_text)
+    if plan and errors:
+        remember(repo, plan, {"failed": errors})
+    return errors
+
+
+def examine(repo, spec_text):
     try:
         spec = json.loads(spec_text)
     except json.JSONDecodeError as exc:
-        return [f"spec: 標準入力の JSON を読めない ({exc})"]
+        return None, [f"spec: 標準入力の JSON を読めない ({exc})"]
     test_command, check_command, spike = str(spec.get("test_command") or ""), str(spec.get("check_command") or ""), str(spec.get("spike") or "")
     files = list(dict.fromkeys(spec.get("files") or []))
     mapping = [{"ac": str(test.get("ac", "")), "file": str(test.get("file", "")), "name": str(test.get("name", ""))} for test in spec.get("tests") or []]
@@ -724,14 +732,14 @@ def check(repo, spec_text):
     for key, reasons in (("rewrites", rewrites), ("new_dirs", new_dirs)):
         errors.extend(f"{key}: {target or '名前の無い項目'} の理由が無い" for target, reason in reasons.items() if not target or not reason)
     if errors:
-        return errors
+        return None, errors
     plan, errors = locate_plan(repo, str(spec.get("plan") or ""), files)
     if errors:
-        return errors
+        return None, errors
     errors, kinds = plan_findings(plan, {test["ac"] for test in mapping})
     if not mapping and not errors:
         ignored = [key for key in ("spike", "implemented", *(() if worktree else ("guard_command", "impl_tests"))) if spec.get(key)]
-        return without_criteria(repo, plan, files, ignored, worktree, check_command, guard_command, implementation_tests)
+        return plan, without_criteria(repo, plan, files, ignored, worktree, check_command, guard_command, implementation_tests)
     errors.extend(f"implemented: {ac} はテストを対応させた `[規則]` の基準でない" for ac in implemented if kinds.get(ac, "rule") != "rule" or ac not in {test["ac"] for test in mapping})
     root = Path(repo).resolve()
     written = [path for path in files if (root / path).resolve() != plan.resolve()]
@@ -753,7 +761,7 @@ def check(repo, spec_text):
     if worktree and not errors and not aside.paths:
         errors.append("worktree: 渡したファイルの外に変更が無い (実装が作業ツリーに無い。実装が HEAD に入っているなら `worktree` を渡さず、標準入力の JSON の \"implemented\" に基準を挙げる)")
     if errors:
-        return errors
+        return plan, errors
     new_files = [path for path in written if not tracked_at_head(repo, path)]
     guard = {"command": guard_command, "files": guard_files, "tests": implementation_tests}
     try:
@@ -782,7 +790,7 @@ def check(repo, spec_text):
         for error in aside.restore():
             print(error)
         raise
-    return errors + aside.restore()
+    return plan, errors + aside.restore()
 
 
 def without_criteria(repo, plan, files, ignored, worktree, check_command, guard_command, implementation_tests):
@@ -942,7 +950,7 @@ def report(repo, named_plan):
         print("\n".join(final_answer(Path(key), known.get(key, {}))))
     except (OSError, KeyError, IndexError):
         return [f"plan: 計画 {key} から最終回答を組み立てられない (4 節と `- Gate:` の行を確かめる)"]
-    return []
+    return ["report: 直近の `check` が落ちている (先頭の理由を直して流し直す)"] if known.get(key, {}).get("failed") else []
 
 
 def main(argv=None, stdin=None):

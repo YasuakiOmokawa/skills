@@ -788,6 +788,28 @@ class CheckCommandTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("command: guard_command に結果の出力先 {report} が無い", out)
 
+    UNRUN_MAPPING = [("AC-001", "test/a.rule.test.js", "no such test"), TESTS[1]]
+
+    def test_report_after_a_failed_check_leads_with_the_failure_and_exits_1(self):
+        self.assertEqual(self.check()[0], 0)
+        code, out = self.check(tests=self.UNRUN_MAPPING)
+        self.assertEqual(code, 1)
+        code, answer = run("report", str(self.root))
+        self.assertEqual(code, 1, answer)
+        self.assertTrue(answer.startswith("check: 直近の check が落ちた"), answer)
+        self.assertIn("missing: AC-001 のテストが実行されなかった", answer)
+        self.assertIn("要求:\n- R-1", answer)
+        self.assertIn("テストを確かめた AC: 無い (`check` が通っていない)", answer)
+        self.assertNotIn("テストを確かめた AC: AC-001, AC-002", answer)
+
+    def test_a_check_that_passes_after_a_failed_one_restores_the_report(self):
+        self.assertEqual(self.check(tests=self.UNRUN_MAPPING)[0], 1)
+        self.assertEqual(self.check()[0], 0)
+        code, answer = run("report", str(self.root))
+        self.assertEqual(code, 0, answer)
+        self.assertNotIn("直近の check が落ちた", answer)
+        self.assertIn("テストを確かめた AC: AC-001, AC-002", answer)
+
     def test_spike_without_a_deviation_declaration_is_refused(self):
         code, out = self.check(spike=self.spike_patch(), deviations=None)
         self.assertEqual(code, 1)
@@ -1366,6 +1388,15 @@ class CheckCommandTest(unittest.TestCase):
         code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": [], "worktree": True, "guard_command": self.GUARDED_COMMAND}))
         self.assertEqual(code, 1)
         self.assertIn("guard: 既存のテスト test/guarded.test.js が作業ツリーの実装で落ちた", out)
+
+    def test_report_after_a_failed_check_without_criteria_leads_with_the_failure(self):
+        self.guarded_plan_with_implementation(("src/a.js", "export const f = () => 1;\n"))
+        code, out = run("check", str(self.root), stdin=json.dumps({"files": ["plan.md"], "tests": [], "worktree": True, "guard_command": self.GUARDED_COMMAND}))
+        self.assertEqual(code, 1)
+        code, answer = run("report", str(self.root))
+        self.assertEqual(code, 1, answer)
+        self.assertTrue(answer.startswith("check: 直近の check が落ちた"), answer)
+        self.assertIn("guard: 既存のテスト test/guarded.test.js が作業ツリーの実装で落ちた", answer)
 
     def test_worktree_without_criteria_asks_for_a_guard_command_when_the_residual_risks_name_an_existing_test(self):
         self.guarded_plan_with_implementation(("src/b.js", "export const g = () => 'changed';\n"))
