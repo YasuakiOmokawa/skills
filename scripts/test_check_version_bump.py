@@ -50,5 +50,13 @@ class CheckVersionBumpTest(unittest.TestCase):
         )
 
 
+    def test_removing_or_renaming_a_plugin_needs_a_major_top_level_bump(self):
+        changed = ["plugins/old/skills/old/SKILL.md", "plugins/new/skills/new/SKILL.md"]
+        errors = bump_errors(changed, marketplace("1.2.0"), marketplace("1.3.0"), {"old": "2.0.0"}, {"new": "3.0.0"})
+        self.assertEqual(1, len(errors))
+        self.assertIn("major", errors[0])
+        self.assertEqual([], bump_errors(changed, marketplace("1.2.0"), marketplace("2.0.0"), {"old": "2.0.0"}, {"new": "3.0.0"}))
+
+
 if __name__ == "__main__":
     unittest.main()

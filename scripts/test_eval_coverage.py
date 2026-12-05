@@ -12,7 +12,7 @@ class CoverageErrorsTest(unittest.TestCase):
     def test_skill_change_without_a_record_fails(self):
         errors = coverage_errors("sample", None, "d1", CASES)
         self.assertEqual(1, len(errors))
-        self.assertIn("record an eval run", errors[0])
+        self.assertIn("python3 -m scripts.eval_coverage waive plugins/sample", errors[0])
 
     def test_record_for_other_shipped_content_fails(self):
         record = {"shipped_sha256": "old", "cases": {"01-a": {}, "02-b": {}}, "waived": None}

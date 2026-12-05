@@ -1,36 +1,10 @@
 name: validate-skills
 
-# skill構造とvalidator unit testsをPR単位で検証する。
 on:
   pull_request:
-    paths:
-      - "plugins/**"
-      - ".claude-plugin/**"
-      - "scripts/validate_skills.py"
-      - "scripts/test_validate_skills.py"
-      - "scripts/check_version_bump.py"
-      - "scripts/test_check_version_bump.py"
-      - "scripts/test_check_done.py"
-      - "scripts/test_mutant_score.py"
-      - "scripts/eval/**"
-      - "scripts/eval_coverage.py"
-      - "scripts/test_eval_coverage.py"
-      - ".github/workflows/validate-skills.yml"
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
-    paths:
-      - "plugins/**"
-      - ".claude-plugin/**"
-      - "scripts/validate_skills.py"
-      - "scripts/test_validate_skills.py"
-      - "scripts/check_version_bump.py"
-      - "scripts/test_check_version_bump.py"
-      - "scripts/test_check_done.py"
-      - "scripts/test_mutant_score.py"
-      - "scripts/eval/**"
-      - "scripts/eval_coverage.py"
-      - "scripts/test_eval_coverage.py"
-      - ".github/workflows/validate-skills.yml"
 
 jobs:
   validate:
@@ -39,13 +13,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Test skill validator
-        run: python3 -m unittest scripts/test_validate_skills.py scripts/test_check_version_bump.py scripts/test_check_done.py scripts/test_mutant_score.py scripts/test_eval_coverage.py
-      - name: Check version bumps
+      - name: Run repository checks
         if: github.event_name == 'pull_request'
-        run: python3 scripts/check_version_bump.py origin/${{ github.base_ref }}
-      - name: Check eval coverage
-        if: github.event_name == 'pull_request'
-        run: python3 -m scripts.eval_coverage check origin/${{ github.base_ref }}
-      - name: Validate skill structure
-        run: python3 scripts/validate_skills.py
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: bash scripts/ci.sh origin/${{ github.base_ref }}
+      - name: Run repository checks on main
+        if: github.event_name == 'push'
+        run: bash scripts/ci.sh HEAD
