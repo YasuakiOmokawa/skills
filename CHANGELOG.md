@@ -5,6 +5,26 @@ All notable changes to omokawa-skills will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v24.0.0 - 2026-12-05
+
+### Removed
+
+- **`define-done` 8.0.0 (破壊的: 問い返しの mode を外す):** 依頼に「問い返し」とあるときに、計画も受け入れテストも書かずに問いを返す mode と、`references/questions.md` を消した。「問い返し」と書いた依頼は、ほかの依頼と同じに扱う。計画が無ければ、何も書かずに、計画が無いことを欠陥として報告する。測定値、理由、失うものは `docs/adr/0004-define-done-has-no-question-mode.md` に書いた。eval の case 31 と 32、case 23 の grader `question-rules-not-read` を消した。
+
+### Changed
+
+- **`check_done.py check` (入力を覚える):** `plan` を渡した `check` は、入力を計画ごとに覚え、同じ計画の次の `check` では渡した鍵だけを上書きする。前の `check` から引き継いだ鍵がある `check` が落ちたときは、引き継いだ鍵の一覧も出す。渡し方は `plugins/define-done/skills/define-done/references/acceptance-tests.md` に書いた。
+- **`check_done.py check` (`files` に書くものが減る):** `tests` に書いたテストのファイルと、`plan` が指す repo の中の計画は、`files` に書かなくてよい。「テストのファイルが files に無い」の拒否 (実利用で 4 回) は無くなった。
+- **`check_done.py spike-close` (複製で直したファイルを repo へ写す):** `spike-open` は、一時的な複製 (試作の実装を書く git worktree) に写したファイルの中身の hash を覚える。`spike-close` は、複製だけで直したファイルを repo へ写して `synced:` を出し、repo だけで直したファイルはそのまま通す。両方で別の形に直したファイルと、複製と repo の片方で消したファイルは拒み、写すファイルが symlink のときも拒む。直す前の `spike-close` は、中身が違えばどれも拒んでいた (実利用で 85 回中 8 回)。`spike-open` は、絶対 path と `..` で repo の外へ出る path を拒む。前の版の `spike-open` が作った複製は閉じられないので、`spike-open` からやり直す。
+- 上の 3 つの測定値、理由、採らなかった形は `docs/adr/0005-check-done-removes-places-to-write.md` に書いた。
+
+### Fixed
+
+- **`check_done.py check` (intent-to-add の file):** `git add -N` した file が作業ツリーにあると、渡したファイルの外の変更を退避する `git stash push` が `Entry '<path>' not uptodate. Cannot merge.` で落ちていた (実利用で 7 回)。`check` は、退避の前に intent-to-add を外し、戻した後に付け直す。
+- **`check_done.py check` (stage 済みの変更):** 渡したファイルとその外の両方に stage 済みの変更があると、退避を戻す `git stash apply --index` が `conflicts in index` で落ち、外の変更が stash に残っていた (実利用で 1 回。この版の実装の後の `check` でも出た)。path を絞った退避は、絞っていない file の index の状態も stash に持つためである。`check` は、退避する path の index の中身を先に控え、戻すときは index なしで戻してから、控えた中身だけを index に戻す。
+- **`check_done.py check` (文書を書く要求):** 計画が、要求の表の `文書:` の path の下にあると、計画を書いただけで「文書が変わった」と数えていた。計画は数えない。
+- **`check_done.py check` (repo の外の path):** `files` に絶対 path か `..` で repo の外へ出る path を渡すと、git の `outside repository` がそのまま出ていた (実利用で 2 回)。`check` は、git を呼ぶ前に、path を名指しして拒む。
+
 ## v23.1.0 - 2026-12-03
 
 ### Changed

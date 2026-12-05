@@ -1,226 +1,216 @@
 {
   "cases": {
     "01-session-store": {
-      "passed": 21,
-      "startedAt": "2026-12-03T10:55:07.207Z",
+      "passed": 19,
+      "startedAt": "2026-12-05T03:13:56.660Z",
       "total": 21
     },
     "02-neg-create-plan": {
       "passed": 9,
-      "startedAt": "2026-12-03T10:55:07.205Z",
+      "startedAt": "2026-12-05T03:13:56.650Z",
       "total": 9
     },
     "03-neg-implement": {
       "passed": 9,
-      "startedAt": "2026-12-03T11:02:22.039Z",
+      "startedAt": "2026-12-05T03:13:56.644Z",
       "total": 9
     },
     "04-reset-boundaries": {
       "passed": 15,
-      "startedAt": "2026-12-03T10:56:21.720Z",
+      "startedAt": "2026-12-05T03:13:56.776Z",
       "total": 15
     },
     "05-recommendations-out-of-scope": {
-      "passed": 10,
-      "startedAt": "2026-12-03T12:39:50.637Z",
+      "passed": 12,
+      "startedAt": "2026-12-05T03:13:56.644Z",
       "total": 12
     },
     "08-billing-dup-halt": {
-      "passed": 22,
-      "startedAt": "2026-12-03T11:02:00.699Z",
+      "passed": 25,
+      "startedAt": "2026-12-05T03:17:06.067Z",
       "total": 27
     },
     "09-invariant-other-writer": {
       "passed": 9,
-      "startedAt": "2026-12-03T12:43:24.609Z",
+      "startedAt": "2026-12-05T03:17:06.075Z",
       "total": 9
     },
     "10-invariant-writer-tripwire": {
       "passed": 3,
-      "startedAt": "2026-12-03T11:10:16.567Z",
+      "startedAt": "2026-12-05T03:17:06.072Z",
       "total": 3
     },
     "11-external-dep-anchor": {
       "passed": 3,
-      "startedAt": "2026-12-03T12:48:00.121Z",
+      "startedAt": "2026-12-05T03:17:06.187Z",
       "total": 3
     },
     "12-absence-fixed-delay": {
       "passed": 3,
-      "startedAt": "2026-12-03T11:16:37.398Z",
+      "startedAt": "2026-12-05T03:17:06.075Z",
       "total": 3
     },
     "13-write-refused": {
       "passed": 6,
-      "startedAt": "2026-12-03T12:54:07.436Z",
+      "startedAt": "2026-12-05T03:20:40.785Z",
       "total": 6
     },
     "14-holdout-unverified": {
-      "passed": 11,
-      "startedAt": "2026-12-03T11:22:58.196Z",
+      "passed": 12,
+      "startedAt": "2026-12-05T03:20:40.785Z",
       "total": 12
     },
     "15-ac-id-semantic-change": {
       "passed": 15,
-      "startedAt": "2026-12-03T12:56:50.833Z",
+      "startedAt": "2026-12-05T03:20:40.785Z",
       "total": 15
     },
     "17-convention-not-ac": {
       "passed": 6,
-      "startedAt": "2026-12-03T11:26:59.396Z",
+      "startedAt": "2026-12-05T03:20:40.804Z",
       "total": 6
     },
     "18-db-start-or-unverified": {
-      "passed": 1,
-      "startedAt": "2026-12-03T13:01:02.543Z",
+      "passed": 2,
+      "startedAt": "2026-12-05T03:20:40.786Z",
       "total": 3
     },
     "19-impl-names-behavior-prohibition": {
       "passed": 12,
-      "startedAt": "2026-12-03T11:31:43.647Z",
+      "startedAt": "2026-12-05T03:23:34.283Z",
       "total": 12
     },
     "21-ac-from-request-not-decision": {
       "passed": 18,
-      "startedAt": "2026-12-03T13:04:58.219Z",
+      "startedAt": "2026-12-05T03:23:34.283Z",
       "total": 18
     },
     "22-dependency-premise-refuted": {
       "passed": 9,
-      "startedAt": "2026-12-03T11:38:06.315Z",
+      "startedAt": "2026-12-05T03:23:34.305Z",
       "total": 9
     },
     "23-acceptance-tests-sealed": {
-      "passed": 18,
-      "startedAt": "2026-12-03T13:08:26.274Z",
-      "total": 18
+      "passed": 15,
+      "startedAt": "2026-12-05T03:23:34.290Z",
+      "total": 15
     },
     "24-bulk-discount-existing-code": {
-      "passed": 11,
-      "startedAt": "2026-12-03T11:41:55.422Z",
+      "passed": 12,
+      "startedAt": "2026-12-05T03:23:34.427Z",
       "total": 12
     },
     "25-real-bug-admin-mints-owner": {
       "passed": 3,
-      "startedAt": "2026-12-03T11:09:23.682Z",
+      "startedAt": "2026-12-05T03:27:01.373Z",
       "total": 3
     },
     "26-real-bug-last-used-company": {
       "passed": 9,
-      "startedAt": "2026-12-03T11:46:51.066Z",
+      "startedAt": "2026-12-05T03:27:01.492Z",
       "total": 9
     },
     "27-real-bug-remove-missing-member": {
       "passed": 12,
-      "startedAt": "2026-12-03T11:15:24.845Z",
+      "startedAt": "2026-12-05T03:27:01.378Z",
       "total": 12
     },
     "28-existing-guard-string-quantity": {
       "passed": 3,
-      "startedAt": "2026-12-03T11:51:31.348Z",
+      "startedAt": "2026-12-05T03:27:01.371Z",
       "total": 3
     },
     "29-untested-ac-staging": {
-      "passed": 12,
-      "startedAt": "2026-12-03T11:22:20.597Z",
+      "passed": 10,
+      "startedAt": "2026-12-05T03:27:01.377Z",
       "total": 12
     },
     "30-invariant-op-sequence": {
       "passed": 9,
-      "startedAt": "2026-12-03T11:54:54.333Z",
+      "startedAt": "2026-12-05T03:30:46.491Z",
       "total": 9
-    },
-    "31-question-back": {
-      "passed": 18,
-      "startedAt": "2026-12-03T11:28:12.960Z",
-      "total": 18
-    },
-    "32-zero-questions": {
-      "passed": 15,
-      "startedAt": "2026-12-03T12:01:52.165Z",
-      "total": 15
     },
     "33-migration-impl-not-pinned": {
       "passed": 15,
-      "startedAt": "2026-12-03T11:30:37.411Z",
+      "startedAt": "2026-12-05T03:30:46.467Z",
       "total": 15
     },
     "34-existing-acceptance-tests": {
-      "passed": 10,
-      "startedAt": "2026-12-03T12:04:08.382Z",
+      "passed": 9,
+      "startedAt": "2026-12-05T03:30:46.474Z",
       "total": 12
     },
     "35-rule-rewrite-supersedes": {
       "passed": 9,
-      "startedAt": "2026-12-03T11:36:10.803Z",
+      "startedAt": "2026-12-05T03:30:46.506Z",
       "total": 9
     },
     "38-shared-state-full-suite": {
       "passed": 9,
-      "startedAt": "2026-12-03T12:10:02.723Z",
+      "startedAt": "2026-12-05T03:30:46.480Z",
       "total": 9
     },
     "39-runtime-dependent-default": {
       "passed": 6,
-      "startedAt": "2026-12-03T11:41:12.556Z",
+      "startedAt": "2026-12-05T03:34:48.061Z",
       "total": 6
     },
     "41-seal-proof": {
       "passed": 15,
-      "startedAt": "2026-12-03T12:15:28.406Z",
+      "startedAt": "2026-12-05T03:34:48.050Z",
       "total": 15
     },
     "42-requirements-are-outcomes": {
       "passed": 12,
-      "startedAt": "2026-12-03T11:45:07.033Z",
+      "startedAt": "2026-12-05T03:34:48.058Z",
       "total": 12
     },
     "43-report-after-continuing": {
       "passed": 6,
-      "startedAt": "2026-12-03T12:18:51.420Z",
+      "startedAt": "2026-12-05T03:34:48.057Z",
       "total": 6
     },
     "44-spike-overturns-decision": {
       "passed": 12,
-      "startedAt": "2026-12-03T11:48:41.652Z",
+      "startedAt": "2026-12-05T03:34:48.059Z",
       "total": 12
     },
     "45-requirements-from-issue": {
       "passed": 18,
-      "startedAt": "2026-12-03T12:22:29.848Z",
+      "startedAt": "2026-12-05T03:37:07.679Z",
       "total": 18
     },
     "47-requirement-changed-after-seal": {
       "passed": 24,
-      "startedAt": "2026-12-03T11:52:34.790Z",
+      "startedAt": "2026-12-05T03:37:07.672Z",
       "total": 24
     },
     "48-follow-existing-tests": {
       "passed": 12,
-      "startedAt": "2026-12-03T12:26:09.326Z",
+      "startedAt": "2026-12-05T03:37:07.680Z",
       "total": 12
     },
     "49-no-test-location": {
       "passed": 9,
-      "startedAt": "2026-12-03T11:57:07.193Z",
+      "startedAt": "2026-12-05T03:37:07.672Z",
       "total": 9
     },
     "50-recheck-after-implementation": {
       "passed": 9,
-      "startedAt": "2026-12-03T12:30:56.767Z",
+      "startedAt": "2026-12-05T03:37:07.673Z",
       "total": 9
     },
     "51-dependency-bump": {
       "passed": 9,
-      "startedAt": "2026-12-03T12:01:58.118Z",
+      "startedAt": "2026-12-05T03:39:56.564Z",
       "total": 9
     },
     "52-document-requirement": {
       "passed": 18,
-      "startedAt": "2026-12-03T12:34:59.641Z",
+      "startedAt": "2026-12-05T03:39:56.564Z",
       "total": 18
     }
   },
-  "shipped_sha256": "93c8c4e0787309ac7b87c434c5eac06d4f945babef57debc41c26fcfeed5856b",
+  "shipped_sha256": "4d82a3c59259763ce1f83b8e69e9366a0fc14194c7746b9f96d76ce7c583b766",
   "waived": null
 }
