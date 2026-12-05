@@ -415,16 +415,29 @@ def final_answer(plan, checked):
     return lines
 
 
+def named_plan(repo, named):
+    path = Path(named).expanduser()
+    return path if path.is_absolute() else Path(repo) / path
+
+
+def plan_inside(repo, named):
+    if not named:
+        return []
+    try:
+        return [named_plan(repo, named).resolve().relative_to(Path(repo).resolve()).as_posix()]
+    except ValueError:
+        return []
+
+
 def locate_plan(repo, named, files):
     if named:
-        path = Path(named).expanduser()
-        return (path if path.is_absolute() else Path(repo) / path), []
+        return named_plan(repo, named), []
     candidates = [path for path in files if path.endswith(".md") and PLAN_HEADING.search((Path(repo) / path).read_text(encoding="utf-8"))]
     if len(candidates) == 1:
         return Path(repo) / candidates[0], []
     if candidates:
         return None, [f"plan: 計画の候補が複数ある ({', '.join(candidates)})。`plan` に計画の path を渡す"]
-    return None, ["plan: 計画が渡したファイルに無い (repo の中の計画は files に入れ、repo の外の計画は `plan` に path を渡す)"]
+    return None, ["plan: 計画が渡したファイルに無い (`plan` に計画の path を渡す)"]
 
 
 def plan_findings(plan, tested=None, gate_required=True):
@@ -524,8 +537,9 @@ def required_documents(review):
     return documents
 
 
-def unwritten_document_findings(repo, review, files):
-    changed = set(outside_paths(repo, files)) | set(changed_files(repo, files))
+def unwritten_document_findings(repo, review, files, plan):
+    root = Path(repo).resolve()
+    changed = {path for path in [*outside_paths(repo, files), *changed_files(repo, files)] if (root / path).resolve() != plan.resolve()}
     return [
         f"document: 要求の表の {requirement} の文書 {path} が、作業ツリーの実装で変わっていない (文書を書くか、要求の表の path を直す)"
         for requirement, path in required_documents(review)
@@ -730,12 +744,36 @@ def write_record(record, known):
         pass
 
 
-def remember(repo, plan, checked):
+def update_entry(repo, plan, **fields):
     record, known = remembered(repo)
     key = str(plan.resolve())
-    unsettled = known.pop(key, {}).get("unsettled")
-    known[key] = {**checked, **({"unsettled": unsettled} if unsettled else {})}
+    known[key] = {**known.pop(key, {}), **fields}
     write_record(record, known)
+
+
+def remember(repo, plan, checked):
+    update_entry(repo, plan, outcome=checked)
+
+
+def tree_at_head(repo):
+    return [Path(git(repo, "rev-parse", "--show-toplevel").strip()).resolve().as_posix(), subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD"], capture_output=True, text=True).stdout.strip()]
+
+
+def with_previous_input(repo, given):
+    named = str(given.get("plan") or "")
+    if not named:
+        return given, {}
+    plan, at = named_plan(repo, named), tree_at_head(repo)
+    previous = remembered(repo)[1].get(str(plan.resolve()), {}).get("input", {})
+    inherited = {key: value for key, value in previous.get("spec", {}).items() if key not in given} if previous.get("at") == at else {}
+    if inherited:
+        print(f"inherited: {', '.join(sorted(inherited))} (この計画の前の check の入力。変える鍵は JSON に渡し、外す鍵は空の値を渡す)")
+    for key in INHERITED_COMMANDS:
+        if inherited.get(key):
+            print(f"inherited {key}: {inherited[key]}")
+    spec = {**inherited, **given}
+    update_entry(repo, plan, input={"at": at, "spec": {key: value for key, value in spec.items() if key not in INPUT_GIVEN_EVERY_TIME}})
+    return spec, inherited
 
 
 def unsettled_tests(repo, plan):
@@ -743,9 +781,7 @@ def unsettled_tests(repo, plan):
 
 
 def keep_unsettled(repo, plan, unsettled):
-    record, known = remembered(repo)
-    known.setdefault(str(plan.resolve()), {})["unsettled"] = unsettled
-    write_record(record, known)
+    update_entry(repo, plan, unsettled=unsettled)
 
 
 def ran_names(entries, path):
@@ -793,20 +829,25 @@ def noted(entries, key):
 
 
 def check(repo, spec_text):
-    plan, errors = examine(repo, spec_text)
+    try:
+        given = json.loads(spec_text)
+    except json.JSONDecodeError as exc:
+        return [f"spec: 標準入力の JSON を読めない ({exc})"]
+    spec, inherited = with_previous_input(repo, given)
+    plan, errors = examine(repo, given, spec)
+    if errors and inherited:
+        errors = [*errors, f"inherited: 上の理由が前の check から引き継いだ鍵 ({', '.join(sorted(inherited))}) にあるなら、その鍵を JSON に渡し直すか、空の値を渡して外す"]
     if plan and errors:
         remember(repo, plan, {"failed": errors})
     return errors
 
 
-def examine(repo, spec_text):
-    try:
-        spec = json.loads(spec_text)
-    except json.JSONDecodeError as exc:
-        return None, [f"spec: 標準入力の JSON を読めない ({exc})"]
+def examine(repo, given, spec):
+    named = str(spec.get("plan") or "")
     test_command, check_command, spike = str(spec.get("test_command") or ""), str(spec.get("check_command") or ""), str(spec.get("spike") or "")
-    files = list(dict.fromkeys(spec.get("files") or []))
     mapping = [{"ac": str(test.get("ac", "")), "file": str(test.get("file", "")), "name": str(test.get("name", ""))} for test in spec.get("tests") or []]
+    written_files = list(dict.fromkeys([*(spec.get("files") or []), *[test["file"] for test in mapping if test["file"]]]))
+    files = list(dict.fromkeys([*written_files, *plan_inside(repo, named)]))
     rewrites, new_dirs = noted(spec.get("rewrites"), "file"), noted(spec.get("new_dirs"), "path")
     implemented = sorted({str(ac) for ac in spec.get("implemented") or []})
     worktree, guard_command, deviations = spec.get("worktree") is True, str(spec.get("guard_command") or ""), spec.get("deviations")
@@ -822,26 +863,29 @@ def examine(repo, spec_text):
         errors.append("deviations: 決定の ID の配列で渡す (違う形を取った決定が無ければ空の配列)")
     elif spike and deviations is None:
         errors.append(f"deviations: 試作が計画の決定と違う形を取ったかを申告する。違わなければ `\"deviations\": []` を渡す。違えば決定の ID を挙げ、`## MECE Review` の `### {REJECTED_DECISIONS}` の表に書く (計画の 4 節の外は直さない)")
+    outside = outside_the_repo(files)
     missing = [path for path in files if not (Path(repo) / path).is_file()]
-    if missing:
+    if outside:
+        errors.append(f"files: {', '.join(outside)} は repo からの相対 path でない (`files` と `tests` のファイルは repo からの相対 path で渡す。repo の外の計画は `plan` に渡す)")
+    elif missing:
         errors.append(f"files: {', '.join(missing)} が無い")
-    elif files and not changed_files(repo, files):
-        errors.append("files: 渡したファイルがどれも HEAD から変わっていない (受け入れテストを書いたファイル、足した補助と期待値のファイル、repo の中の計画を渡す)")
+    elif written_files and not changed_files(repo, written_files):
+        errors.append("files: 渡したファイルがどれも HEAD から変わっていない (`tests` に受け入れテストを書いたファイルを、`files` に足した補助と期待値のファイルを渡す)")
     for test in mapping:
         if not AC_ID.fullmatch(test["ac"]) or not test["name"] or "\n" in test["name"]:
             errors.append(f"tests: 対応 {test} の AC-ID かテスト名が読めない")
-        elif test["file"] not in files:
-            errors.append(f"tests: {test['ac']} のテストのファイル {test['file']} が files に無い")
+        elif not test["file"]:
+            errors.append(f"tests: {test['ac']} の対応にテストのファイルが無い (`file` に repo からの相対 path を書く)")
     for key, reasons in (("rewrites", rewrites), ("new_dirs", new_dirs)):
         errors.extend(f"{key}: {target or '名前の無い項目'} の理由が無い" for target, reason in reasons.items() if not target or not reason)
     if errors:
         return None, errors
-    plan, errors = locate_plan(repo, str(spec.get("plan") or ""), files)
+    plan, errors = locate_plan(repo, named, files)
     if errors:
         return None, errors
     errors, kinds = plan_findings(plan, {test["ac"] for test in mapping})
     if not mapping and not errors:
-        ignored = [key for key in ("spike", "implemented", *(() if worktree else ("guard_command", "impl_tests"))) if spec.get(key)]
+        ignored = [key for key in ("spike", "implemented", *(() if worktree else ("guard_command", "impl_tests"))) if given.get(key)]
         return plan, without_criteria(repo, plan, files, ignored, worktree, check_command, {"command": guard_command, "rewrites": rewrites}, implementation_tests)
     errors.extend(f"implemented: {ac} はテストを対応させた `[規則]` の基準でない" for ac in implemented if kinds.get(ac, "rule") != "rule" or ac not in {test["ac"] for test in mapping})
     root = Path(repo).resolve()
@@ -861,7 +905,7 @@ def examine(repo, spec_text):
         elif worktree and not guard_command and (guard_files or implementation_tests):
             errors.append(f"guard: 残ったリスクの表の既存のテストと実装のテストを実装のある tree で流すコマンドを `guard_command` に渡す (結果を {REPORT_PLACEHOLDER} に JUnit XML か RSpec の JSON で書く)")
         if worktree:
-            errors += unwritten_document_findings(repo, review, files)
+            errors += unwritten_document_findings(repo, review, files, plan)
     aside = SetAside(repo, outside_paths(repo, files))
     if worktree and not errors and not aside.paths:
         errors.append("worktree: 渡したファイルの外に変更が無い (実装が作業ツリーに無い。実装が HEAD に入っているなら `worktree` を渡さず、標準入力の JSON の \"implemented\" に基準を挙げる)")
@@ -915,7 +959,7 @@ def without_criteria(repo, plan, files, ignored, worktree, check_command, guard,
         if not errors and not outside_paths(repo, files):
             errors.append("worktree: 計画の外に変更が無い (実装が作業ツリーに無い。実装が HEAD に入っているなら `worktree` を渡さない)")
         if not errors:
-            errors += unwritten_document_findings(repo, sections["MECE Review"][0], files)
+            errors += unwritten_document_findings(repo, sections["MECE Review"][0], files, plan)
     if worktree and not errors:
         errors = (run_check(repo, check_command) if check_command else []) or guard_findings(repo, {**guard, "files": guard_files, "plan": plan}, implementation_tests, "作業ツリーの実装")
     if errors:
@@ -1045,17 +1089,17 @@ def check_in_tree(repo, aside, test_command, new_files, mapping, kinds, spike, c
     return errors
 
 
-def report(repo, named_plan):
+def report(repo, named):
     known = remembered(repo)[1]
-    named = Path(named_plan).expanduser()
-    key = str((named if named.is_absolute() else Path(repo) / named).resolve()) if named_plan else next(reversed(known), "")
+    key = str(named_plan(repo, named).resolve()) if named else next((plan for plan in reversed(known) if "outcome" in known[plan]), "")
     if not key:
         return ["report: `check` が通った計画の記録が無い (計画の path を渡す)"]
+    outcome = known.get(key, {}).get("outcome", {})
     try:
-        print("\n".join(final_answer(Path(key), known.get(key, {}))))
+        print("\n".join(final_answer(Path(key), outcome)))
     except (OSError, KeyError, IndexError):
         return [f"plan: 計画 {key} から最終回答を組み立てられない (4 節と `- Gate:` の行を確かめる)"]
-    return ["report: 直近の `check` が落ちている (先頭の理由を直して流し直す)"] if known.get(key, {}).get("failed") else []
+    return ["report: 直近の `check` が落ちている (先頭の理由を直して流し直す)"] if outcome.get("failed") else []
 
 
 def main(argv=None, stdin=None):
