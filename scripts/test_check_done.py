@@ -531,6 +531,12 @@ class CheckCommandTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         return Path(out.split("worktree: ")[1].splitlines()[0])
 
+    def open_spike_with_the_implementation(self):
+        work = self.open_spike("test/a.rule.test.js", "test/harness/app.js")
+        self.addCleanup(shutil.rmtree, work.parent, True)
+        (work / "src/a.js").write_text("export const f = () => 1;\n")
+        return work
+
     def test_spike_worktree_links_dependencies_and_copies_the_given_files(self):
         self.repo.write(".gitignore", "node_modules/\n")
         self.repo.commit("ignore", ".gitignore")
@@ -570,16 +576,8 @@ class CheckCommandTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("AC-001: rule spike=pass now=fail", out)
 
-    def test_spike_close_refuses_a_copied_file_edited_only_in_the_worktree(self):
-        work = self.open_spike("test/a.rule.test.js", "test/harness/app.js")
-        self.addCleanup(shutil.rmtree, work.parent, True)
-        (work / "src/a.js").write_text("export const f = () => 1;\n")
-        (work / "test/a.rule.test.js").write_text(RULE_TEST.replace("f(), 1", "f(), 2"))
-        code, out = run("spike-close", str(self.root), str(work))
-        self.assertEqual(code, 1)
-        self.assertIn("spike: 複製の test/a.rule.test.js が repo と食い違う", out)
-        self.assertTrue(work.exists())
-        self.repo.git("worktree", "remove", "--force", str(work))
+    NUMBER_TEST = RULE_TEST + "test('f returns a number', () => assert.equal(typeof f(), 'number'));\n"
+    FINITE_TEST = RULE_TEST + "test('f returns a finite value', () => assert.ok(Number.isFinite(f())));\n"
 
     DECIDED_PLAN = PLAN.replace("# plan\n", "# plan\n\n## 決定\n\n- D1: f が 1 を返す\n", 1)
     REJECTED_DECISION = "\n### 検査が拒んだ決定\n\n| 決定 | 拒んだ検査 | 試作が取った形 |\n|---|---|---|\n| D1 | lint の no-magic が 1 を拒んだ | 定数 ONE を返す |\n"
@@ -933,9 +931,7 @@ class CheckCommandTest(unittest.TestCase):
         self.assertIn('deviations: `### 検査が拒んだ決定` の表に D1 があるが、標準入力の JSON の "deviations" に挙げていない', out)
 
     def test_spike_close_asks_for_the_deviation_declaration(self):
-        work = self.open_spike("test/a.rule.test.js", "test/harness/app.js")
-        self.addCleanup(shutil.rmtree, work.parent, True)
-        (work / "src/a.js").write_text("export const f = () => 1;\n")
+        work = self.open_spike_with_the_implementation()
         code, out = run("spike-close", str(self.root), str(work))
         self.assertEqual(code, 0, out)
         self.assertIn('deviations: 試作が計画の決定と違う形を取ったなら、`## MECE Review` の `### 検査が拒んだ決定` の表に書き、`check` の JSON の "deviations" に決定の ID を挙げる', out)
@@ -1571,9 +1567,7 @@ class CheckCommandTest(unittest.TestCase):
         self.repo.write(".gitignore", "node_modules\n")
         self.repo.commit("ignore", ".gitignore")
         self.repo.write("node_modules/dep/index.js", "export const dep = 1;\n")
-        work = self.open_spike("test/a.rule.test.js", "test/harness/app.js")
-        self.addCleanup(shutil.rmtree, work.parent, True)
-        (work / "src/a.js").write_text("export const f = () => 1;\n")
+        work = self.open_spike_with_the_implementation()
         code, out = run("spike-close", str(self.root), str(work))
         self.assertEqual(code, 0, out)
         text = Path(out.split("spike: ")[1].splitlines()[0]).read_text()
@@ -1816,6 +1810,77 @@ class CheckCommandTest(unittest.TestCase):
         self.assertIn("command: 1800 秒で終わらなかった (node --test)", out)
         self.assertEqual((self.root / "CHANGELOG.md").read_text(), self.NEXT_RELEASE)
         self.assertEqual((self.root / "src/a.js").read_text(), "export const f = () => 1;\n")
+        self.assertEqual(self.stash_list(), [])
+
+    RULE_ID, KEEP_ID = (ac for ac, _, _ in TESTS)
+    TEST_MAPPING = [{"ac": ac, "file": file, "name": name} for ac, file, name in TESTS]
+
+    def check_again(self, **given):
+        return run("check", str(self.root), stdin=json.dumps({"plan": "plan.md", **given}))
+
+    def status_of(self, *paths):
+        return subprocess.run(["git", "-C", str(self.root), "status", "--porcelain", "--", *paths], capture_output=True, text=True).stdout
+
+    def intent_to_add(self, path):
+        self.write_implementation_in_tree()
+        self.repo.git("add", "-N", path)
+
+    def test_check_passes_with_an_intent_to_add_file_in_the_working_tree(self):
+        self.intent_to_add("test/a.rule.test.js")
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("git:", out)
+        self.assertIn(f"{self.RULE_ID}: rule now=fail", out)
+
+    def test_check_leaves_an_intent_to_add_file_intent_to_add(self):
+        self.intent_to_add("test/a.rule.test.js")
+        self.check()
+        self.assertEqual(self.status_of("test/a.rule.test.js"), " A test/a.rule.test.js\n")
+
+    def stage_the_rule_test_and_the_implementation(self):
+        self.write_implementation_in_tree()
+        self.repo.git("add", "src/a.js", "src/one.js", "test/a.rule.test.js")
+
+    def test_check_passes_with_staged_changes_both_in_and_outside_the_given_files(self):
+        self.stage_the_rule_test_and_the_implementation()
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.root / "src/one.js").read_text(), "export const one = 1;\n")
+        self.assertEqual(self.stash_list(), [])
+
+    def test_check_leaves_staged_changes_staged(self):
+        self.stage_the_rule_test_and_the_implementation()
+        self.check()
+        self.assertEqual(self.status_of("src", "test/a.rule.test.js"), "M  src/a.js\nA  src/one.js\nA  test/a.rule.test.js\n")
+
+    def test_check_leaves_a_force_added_intent_to_add_file_that_git_ignores_intent_to_add(self):
+        self.repo.write(".gitignore", "src/one.js\n")
+        self.repo.commit("ignore", ".gitignore")
+        self.write_implementation_in_tree()
+        self.repo.git("add", "-N", "-f", "src/one.js")
+        self.check()
+        self.assertEqual(self.status_of("src/one.js"), " A src/one.js\n")
+        self.assertEqual((self.root / "src/a.js").read_text(), "import { one } from './one.js';\nexport const f = () => one;\n")
+        self.assertEqual(self.stash_list(), [])
+
+    def test_check_passes_with_an_intent_to_add_file_outside_the_given_files(self):
+        self.intent_to_add("src/one.js")
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.status_of("src/one.js"), " A src/one.js\n")
+        self.assertEqual((self.root / "src/one.js").read_text(), "export const one = 1;\n")
+
+    def test_check_leaves_the_staged_content_of_files_with_carriage_returns_and_other_encodings(self):
+        self.write_implementation_in_tree()
+        staged = {"src/crlf.js": b"export const two = 2;\r\n", "src/latin1.txt": b"caf\xe9\n"}
+        for path, content in staged.items():
+            (self.root / path).write_bytes(content)
+        self.repo.git("add", "src/a.js", "test/a.rule.test.js", *staged)
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        for path, content in staged.items():
+            self.assertEqual(subprocess.run(["git", "-C", str(self.root), "show", f":{path}"], capture_output=True).stdout, content)
+            self.assertEqual((self.root / path).read_bytes(), content)
         self.assertEqual(self.stash_list(), [])
 
 

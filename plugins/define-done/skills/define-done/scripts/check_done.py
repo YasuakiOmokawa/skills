@@ -52,6 +52,8 @@ NOTHING_NOTED = re.compile(r"-?\s*(?:無い|無し|なし|ない|該当なし|�
 TABLE_RULE = re.compile(r"^\|[\s:|-]+\|$")
 IMPORT_LINE = re.compile(r"\s*(?:import\b|from\s+\S+\s+import\b|require(?:_relative)?\b|(?:const|let|var)\s[^=]*=\s*require\()")
 NO_NEWLINE = "\\ No newline at end of file"
+INPUT_GIVEN_EVERY_TIME = ("plan", "spike", "worktree", "deviations")
+INHERITED_COMMANDS = ("test_command", "guard_command", "check_command")
 
 
 def git(repo, *args):
@@ -59,6 +61,17 @@ def git(repo, *args):
     if completed.returncode != 0:
         raise RuntimeError(completed.stderr.strip() or f"git {' '.join(args)} failed")
     return completed.stdout
+
+
+def git_bytes(repo, *args, stdin=None):
+    completed = subprocess.run(["git", "-C", str(repo), *args], input=stdin, capture_output=True)
+    if completed.returncode != 0:
+        raise RuntimeError(completed.stderr.decode("utf-8", errors="replace").strip() or f"git {' '.join(args)} failed")
+    return completed.stdout
+
+
+def diff_names(repo, *args):
+    return [path for path in git(repo, "diff", "--name-only", "--no-renames", "-z", *args).split("\0") if path]
 
 
 def run_tests(cwd, command):
@@ -183,18 +196,24 @@ class SetAside:
         self.sha = None
         self.applied = True
         self.staged_deletions = []
+        self.intended = []
+        self.index_entries = b""
 
     def stash(self):
         if not self.paths:
             return
         existing = stash_shas(self.repo)
-        deleted = set(git(self.repo, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z", "HEAD").split("\0"))
+        self.intended = diff_names(self.repo, "--diff-filter=A")
+        if self.intended:
+            git(self.repo, "--literal-pathspecs", "reset", "-q", "--", *self.intended)
+        deleted = set(diff_names(self.repo, "--cached", "--diff-filter=D", "HEAD"))
         self.staged_deletions = [path for path in self.paths if path in deleted]
         if self.staged_deletions:
             git(self.repo, "reset", "-q", "--", *self.staged_deletions)
         pending = self.status()
         if not pending.strip():
             return
+        self.index_entries = git_bytes(self.repo, "ls-files", "--stage", "-z", "--", *self.paths)
         try:
             git(self.repo, "stash", "push", "-q", "--include-untracked", "-m", SET_ASIDE_MESSAGE, "--", *self.paths)
         finally:
@@ -209,23 +228,37 @@ class SetAside:
 
     def apply(self):
         if self.sha and not self.applied:
-            git(self.repo, "stash", "apply", "-q", "--index", self.sha)
+            git(self.repo, "stash", "apply", "-q", self.sha)
+            git(self.repo, "reset", "-q", "--", *self.paths)
+            git_bytes(self.repo, "update-index", "-z", "--index-info", stdin=self.index_entries)
             self.applied = True
 
     def restore(self):
+        tree_is_back = False
         try:
             if self.sha:
                 self.apply()
                 if snapshot(self.repo, self.paths) != self.before:
                     raise RuntimeError("戻した変更が退避の前と一致しない")
-                index = stash_shas(self.repo).index(self.sha)
-                git(self.repo, "stash", "drop", "-q", f"stash@{{{index}}}")
+            tree_is_back = True
             if self.staged_deletions:
                 git(self.repo, "rm", "-q", "--cached", "--ignore-unmatch", "--", *self.staged_deletions)
                 self.staged_deletions = []
+            present = [path for path in self.intended if (Path(self.repo) / path).exists()]
+            if present:
+                git(self.repo, "--literal-pathspecs", "add", "-N", "-f", "--", *present)
+            self.intended = []
+            if self.sha:
+                index = stash_shas(self.repo).index(self.sha)
+                git(self.repo, "stash", "drop", "-q", f"stash@{{{index}}}")
         except (RuntimeError, ValueError) as exc:
-            kept = f"退避は stash に残してある: `git stash apply {self.sha}` で戻す" if self.sha else "stage していた削除を `git rm --cached` で stage し直す"
-            return [f"set-aside: 受け入れテストの外の変更を戻せなかった ({exc})。{kept}"]
+            left = [
+                *([f"退避は stash に残してある: `git stash apply {self.sha}` で戻す"] if self.sha and not tree_is_back else []),
+                *([f"stage していた削除 ({', '.join(self.staged_deletions)}) を `git rm --cached` で stage し直す"] if self.staged_deletions else []),
+                *([f"intent-to-add だった {', '.join(self.intended)} を `git add -N -f` で戻す"] if self.intended else []),
+                *([f"作業ツリーは戻してあるので、退避の stash ({self.sha}) は消してよい"] if self.sha and tree_is_back else []),
+            ]
+            return [f"set-aside: 受け入れテストの外の変更を戻せなかった ({exc})。{'。'.join(left)}"]
         return []
 
 
