@@ -14,7 +14,6 @@ description: 既存の計画を仕様とコードの根拠でレビューし、�
   2. 受け入れ基準と網羅: [references/acceptance-criteria.md](references/acceptance-criteria.md)
   3. 受け入れテスト: [references/acceptance-tests.md](references/acceptance-tests.md)
 - 止めるのは 3 段目だけ: 1〜2 段の未決の判断、不足情報、範囲外、未検証は、その段の節に書いて次の段へ進む。Gate が ready でなければ、受け入れテストを書かず Gate の理由と ready にするための不足条件を報告して止まる。
-- 問い返し: 依頼に「問い返し」とあれば [questions.md](references/questions.md) に従う。それ以外では読まない。
 - 外部の状態: repo の test command と開発の手順がローカルで起動するもの (DB、コンテナ、アプリのサーバ) は起動してよく、テスト用の DB へ migration を流してよい。自分が起動したものは最後に止める。接続と送信はローカルの中に限る。起動できないものが要るテストは書かず未検証にする。
 
 ## 契約

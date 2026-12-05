@@ -52,6 +52,8 @@ NOTHING_NOTED = re.compile(r"-?\s*(?:無い|無し|なし|ない|該当なし|�
 TABLE_RULE = re.compile(r"^\|[\s:|-]+\|$")
 IMPORT_LINE = re.compile(r"\s*(?:import\b|from\s+\S+\s+import\b|require(?:_relative)?\b|(?:const|let|var)\s[^=]*=\s*require\()")
 NO_NEWLINE = "\\ No newline at end of file"
+INPUT_GIVEN_EVERY_TIME = ("plan", "spike", "worktree", "deviations")
+INHERITED_COMMANDS = ("test_command", "guard_command", "check_command")
 
 
 def git(repo, *args):
@@ -59,6 +61,21 @@ def git(repo, *args):
     if completed.returncode != 0:
         raise RuntimeError(completed.stderr.strip() or f"git {' '.join(args)} failed")
     return completed.stdout
+
+
+def git_bytes(repo, *args, stdin=None):
+    completed = subprocess.run(["git", "-C", str(repo), *args], input=stdin, capture_output=True)
+    if completed.returncode != 0:
+        raise RuntimeError(completed.stderr.decode("utf-8", errors="replace").strip() or f"git {' '.join(args)} failed")
+    return completed.stdout
+
+
+def diff_names(repo, *args):
+    return [path for path in git(repo, "diff", "--name-only", "--no-renames", "-z", *args).split("\0") if path]
+
+
+def outside_the_repo(paths):
+    return [path for path in paths if Path(path).is_absolute() or ".." in Path(path).parts]
 
 
 def run_tests(cwd, command):
@@ -183,18 +200,24 @@ class SetAside:
         self.sha = None
         self.applied = True
         self.staged_deletions = []
+        self.intended = []
+        self.index_entries = b""
 
     def stash(self):
         if not self.paths:
             return
         existing = stash_shas(self.repo)
-        deleted = set(git(self.repo, "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z", "HEAD").split("\0"))
+        self.intended = diff_names(self.repo, "--diff-filter=A")
+        if self.intended:
+            git(self.repo, "--literal-pathspecs", "reset", "-q", "--", *self.intended)
+        deleted = set(diff_names(self.repo, "--cached", "--diff-filter=D", "HEAD"))
         self.staged_deletions = [path for path in self.paths if path in deleted]
         if self.staged_deletions:
             git(self.repo, "reset", "-q", "--", *self.staged_deletions)
         pending = self.status()
         if not pending.strip():
             return
+        self.index_entries = git_bytes(self.repo, "ls-files", "--stage", "-z", "--", *self.paths)
         try:
             git(self.repo, "stash", "push", "-q", "--include-untracked", "-m", SET_ASIDE_MESSAGE, "--", *self.paths)
         finally:
@@ -209,23 +232,37 @@ class SetAside:
 
     def apply(self):
         if self.sha and not self.applied:
-            git(self.repo, "stash", "apply", "-q", "--index", self.sha)
+            git(self.repo, "stash", "apply", "-q", self.sha)
+            git(self.repo, "reset", "-q", "--", *self.paths)
+            git_bytes(self.repo, "update-index", "-z", "--index-info", stdin=self.index_entries)
             self.applied = True
 
     def restore(self):
+        tree_is_back = False
         try:
             if self.sha:
                 self.apply()
                 if snapshot(self.repo, self.paths) != self.before:
                     raise RuntimeError("戻した変更が退避の前と一致しない")
-                index = stash_shas(self.repo).index(self.sha)
-                git(self.repo, "stash", "drop", "-q", f"stash@{{{index}}}")
+            tree_is_back = True
             if self.staged_deletions:
                 git(self.repo, "rm", "-q", "--cached", "--ignore-unmatch", "--", *self.staged_deletions)
                 self.staged_deletions = []
+            present = [path for path in self.intended if (Path(self.repo) / path).exists()]
+            if present:
+                git(self.repo, "--literal-pathspecs", "add", "-N", "-f", "--", *present)
+            self.intended = []
+            if self.sha:
+                index = stash_shas(self.repo).index(self.sha)
+                git(self.repo, "stash", "drop", "-q", f"stash@{{{index}}}")
         except (RuntimeError, ValueError) as exc:
-            kept = f"退避は stash に残してある: `git stash apply {self.sha}` で戻す" if self.sha else "stage していた削除を `git rm --cached` で stage し直す"
-            return [f"set-aside: 受け入れテストの外の変更を戻せなかった ({exc})。{kept}"]
+            left = [
+                *([f"退避は stash に残してある: `git stash apply {self.sha}` で戻す"] if self.sha and not tree_is_back else []),
+                *([f"stage していた削除 ({', '.join(self.staged_deletions)}) を `git rm --cached` で stage し直す"] if self.staged_deletions else []),
+                *([f"intent-to-add だった {', '.join(self.intended)} を `git add -N -f` で戻す"] if self.intended else []),
+                *([f"作業ツリーは戻してあるので、退避の stash ({self.sha}) は消してよい"] if self.sha and tree_is_back else []),
+            ]
+            return [f"set-aside: 受け入れテストの外の変更を戻せなかった ({exc})。{'。'.join(left)}"]
         return []
 
 
@@ -378,16 +415,29 @@ def final_answer(plan, checked):
     return lines
 
 
+def named_plan(repo, named):
+    path = Path(named).expanduser()
+    return path if path.is_absolute() else Path(repo) / path
+
+
+def plan_inside(repo, named):
+    if not named:
+        return []
+    try:
+        return [named_plan(repo, named).resolve().relative_to(Path(repo).resolve()).as_posix()]
+    except ValueError:
+        return []
+
+
 def locate_plan(repo, named, files):
     if named:
-        path = Path(named).expanduser()
-        return (path if path.is_absolute() else Path(repo) / path), []
+        return named_plan(repo, named), []
     candidates = [path for path in files if path.endswith(".md") and PLAN_HEADING.search((Path(repo) / path).read_text(encoding="utf-8"))]
     if len(candidates) == 1:
         return Path(repo) / candidates[0], []
     if candidates:
         return None, [f"plan: 計画の候補が複数ある ({', '.join(candidates)})。`plan` に計画の path を渡す"]
-    return None, ["plan: 計画が渡したファイルに無い (repo の中の計画は files に入れ、repo の外の計画は `plan` に path を渡す)"]
+    return None, ["plan: 計画が渡したファイルに無い (`plan` に計画の path を渡す)"]
 
 
 def plan_findings(plan, tested=None, gate_required=True):
@@ -487,8 +537,9 @@ def required_documents(review):
     return documents
 
 
-def unwritten_document_findings(repo, review, files):
-    changed = set(outside_paths(repo, files)) | set(changed_files(repo, files))
+def unwritten_document_findings(repo, review, files, plan):
+    root = Path(repo).resolve()
+    changed = {path for path in [*outside_paths(repo, files), *changed_files(repo, files)] if (root / path).resolve() != plan.resolve()}
     return [
         f"document: 要求の表の {requirement} の文書 {path} が、作業ツリーの実装で変わっていない (文書を書くか、要求の表の path を直す)"
         for requirement, path in required_documents(review)
@@ -508,6 +559,14 @@ def plan_check(plan):
     return []
 
 
+def spike_record(work):
+    return Path(git(work, "rev-parse", "--absolute-git-dir").strip()) / SPIKE_RECORD
+
+
+def content_digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
 def spike_open(repo, files):
     missing = [path for path in files if not (Path(repo) / path).is_file()]
     if missing:
@@ -518,6 +577,9 @@ def spike_open(repo, files):
         return [f"plan: 計画の候補が複数ある ({', '.join(plans)})。計画は 1 つだけ渡す"]
     baseline = outside_digest(texts[plans[0]]) if plans else ""
     files = [path for path in files if path not in plans]
+    outside = outside_the_repo(files)
+    if outside:
+        return [f"spike: {', '.join(outside)} は repo からの相対 path でない"]
     work = Path(tempfile.mkdtemp(prefix="define-done-spike-")) / "tree"
     git(repo, "worktree", "add", "-q", "--detach", str(work), "HEAD")
     ignored = git(repo, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z").split("\0")
@@ -528,8 +590,7 @@ def spike_open(repo, files):
     for path in files:
         (work / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(Path(repo) / path, work / path)
-    record = Path(git(work, "rev-parse", "--absolute-git-dir").strip()) / SPIKE_RECORD
-    record.write_text(json.dumps({"linked": linked, "copied": list(files), "plan": baseline}), encoding="utf-8")
+    spike_record(work).write_text(json.dumps({"linked": linked, "copied": {path: content_digest(work / path) for path in files}, "plan": baseline}), encoding="utf-8")
     print(f"worktree: {work}")
     env_files = sorted(path for path in ignored if posixpath.basename(path).startswith(".env"))
     if env_files:
@@ -540,19 +601,37 @@ def spike_open(repo, files):
 def spike_close(repo, work):
     work = Path(work)
     try:
-        record = json.loads((Path(git(work, "rev-parse", "--absolute-git-dir").strip()) / SPIKE_RECORD).read_text(encoding="utf-8"))
+        record = json.loads(spike_record(work).read_text(encoding="utf-8"))
     except (RuntimeError, OSError, json.JSONDecodeError):
+        record = {}
+    copied = record.get("copied")
+    if not isinstance(copied, dict) or outside_the_repo(copied):
         return [f"spike: {work} は `spike-open` が作った複製でない"]
-    stale = [path for path in record["copied"] if not ((work / path).is_file() and (Path(repo) / path).is_file() and (work / path).read_bytes() == (Path(repo) / path).read_bytes())]
-    if stale:
-        return [f"spike: 複製の {', '.join(stale)} が repo と食い違う (受け入れテストは repo で直し、複製へ写し直す)"]
+    edited_in_copy, conflicting = [], []
+    for path, opened in copied.items():
+        in_copy, in_repo = content_digest(work / path), content_digest(Path(repo) / path)
+        if None in (in_copy, in_repo) or (in_copy != in_repo and opened not in (in_copy, in_repo)):
+            conflicting.append(path)
+        elif in_copy != in_repo and in_repo == opened:
+            edited_in_copy.append(path)
+    linked_files = [path for path in edited_in_copy if (work / path).is_symlink() or (Path(repo) / path).is_symlink()]
+    if conflicting:
+        return [f"spike: 複製の {', '.join(conflicting)} が repo と食い違う (repo と複製の両方で別の形に直したか、片方で消している。片方に揃えて流し直す)"]
+    if linked_files:
+        return [f"spike: 複製だけで直した {', '.join(linked_files)} は symlink なので repo へ写さない (repo で直す)"]
     git(work, "add", "-N", "--", ".")
-    diff = git(work, "diff", "--binary", "HEAD", "--", ".", *[f":(exclude){path}" for path in record["linked"] + record["copied"]])
+    diff = git(work, "diff", "--binary", "HEAD", "--", ".", *[f":(exclude){path}" for path in [*record["linked"], *copied]])
     if not diff.strip():
         return ["spike: 複製に試作の実装の変更が無い"]
     patch = work.parent / "spike.patch"
     baseline = record.get("plan")
     patch.write_text((f"{PLAN_BASELINE}: {baseline}\n" if baseline else "") + diff, encoding="utf-8")
+    for path in edited_in_copy:
+        try:
+            shutil.copy2(work / path, Path(repo) / path)
+        except OSError as exc:
+            return [f"spike: 複製だけで直した {path} を repo へ写せなかった ({exc})"]
+        print(f"synced: {path} (複製だけで直した中身を repo へ写した)")
     git(repo, "worktree", "remove", "--force", str(work))
     print(f"spike: {patch}")
     print(f"deviations: 試作が計画の決定と違う形を取ったなら、`## MECE Review` の `### {REJECTED_DECISIONS}` の表に書き、`check` の JSON の \"deviations\" に決定の ID を挙げる (違わなければ空の配列)")
@@ -665,12 +744,36 @@ def write_record(record, known):
         pass
 
 
-def remember(repo, plan, checked):
+def update_entry(repo, plan, **fields):
     record, known = remembered(repo)
     key = str(plan.resolve())
-    unsettled = known.pop(key, {}).get("unsettled")
-    known[key] = {**checked, **({"unsettled": unsettled} if unsettled else {})}
+    known[key] = {**known.pop(key, {}), **fields}
     write_record(record, known)
+
+
+def remember(repo, plan, checked):
+    update_entry(repo, plan, outcome=checked)
+
+
+def tree_at_head(repo):
+    return [Path(git(repo, "rev-parse", "--show-toplevel").strip()).resolve().as_posix(), subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD"], capture_output=True, text=True).stdout.strip()]
+
+
+def with_previous_input(repo, given):
+    named = str(given.get("plan") or "")
+    if not named:
+        return given, {}
+    plan, at = named_plan(repo, named), tree_at_head(repo)
+    previous = remembered(repo)[1].get(str(plan.resolve()), {}).get("input", {})
+    inherited = {key: value for key, value in previous.get("spec", {}).items() if key not in given} if previous.get("at") == at else {}
+    if inherited:
+        print(f"inherited: {', '.join(sorted(inherited))} (この計画の前の check の入力。変える鍵は JSON に渡し、外す鍵は空の値を渡す)")
+    for key in INHERITED_COMMANDS:
+        if inherited.get(key):
+            print(f"inherited {key}: {inherited[key]}")
+    spec = {**inherited, **given}
+    update_entry(repo, plan, input={"at": at, "spec": {key: value for key, value in spec.items() if key not in INPUT_GIVEN_EVERY_TIME}})
+    return spec, inherited
 
 
 def unsettled_tests(repo, plan):
@@ -678,9 +781,7 @@ def unsettled_tests(repo, plan):
 
 
 def keep_unsettled(repo, plan, unsettled):
-    record, known = remembered(repo)
-    known.setdefault(str(plan.resolve()), {})["unsettled"] = unsettled
-    write_record(record, known)
+    update_entry(repo, plan, unsettled=unsettled)
 
 
 def ran_names(entries, path):
@@ -728,20 +829,25 @@ def noted(entries, key):
 
 
 def check(repo, spec_text):
-    plan, errors = examine(repo, spec_text)
+    try:
+        given = json.loads(spec_text)
+    except json.JSONDecodeError as exc:
+        return [f"spec: 標準入力の JSON を読めない ({exc})"]
+    spec, inherited = with_previous_input(repo, given)
+    plan, errors = examine(repo, given, spec)
+    if errors and inherited:
+        errors = [*errors, f"inherited: 上の理由が前の check から引き継いだ鍵 ({', '.join(sorted(inherited))}) にあるなら、その鍵を JSON に渡し直すか、空の値を渡して外す"]
     if plan and errors:
         remember(repo, plan, {"failed": errors})
     return errors
 
 
-def examine(repo, spec_text):
-    try:
-        spec = json.loads(spec_text)
-    except json.JSONDecodeError as exc:
-        return None, [f"spec: 標準入力の JSON を読めない ({exc})"]
+def examine(repo, given, spec):
+    named = str(spec.get("plan") or "")
     test_command, check_command, spike = str(spec.get("test_command") or ""), str(spec.get("check_command") or ""), str(spec.get("spike") or "")
-    files = list(dict.fromkeys(spec.get("files") or []))
     mapping = [{"ac": str(test.get("ac", "")), "file": str(test.get("file", "")), "name": str(test.get("name", ""))} for test in spec.get("tests") or []]
+    written_files = list(dict.fromkeys([*(spec.get("files") or []), *[test["file"] for test in mapping if test["file"]]]))
+    files = list(dict.fromkeys([*written_files, *plan_inside(repo, named)]))
     rewrites, new_dirs = noted(spec.get("rewrites"), "file"), noted(spec.get("new_dirs"), "path")
     implemented = sorted({str(ac) for ac in spec.get("implemented") or []})
     worktree, guard_command, deviations = spec.get("worktree") is True, str(spec.get("guard_command") or ""), spec.get("deviations")
@@ -757,26 +863,29 @@ def examine(repo, spec_text):
         errors.append("deviations: 決定の ID の配列で渡す (違う形を取った決定が無ければ空の配列)")
     elif spike and deviations is None:
         errors.append(f"deviations: 試作が計画の決定と違う形を取ったかを申告する。違わなければ `\"deviations\": []` を渡す。違えば決定の ID を挙げ、`## MECE Review` の `### {REJECTED_DECISIONS}` の表に書く (計画の 4 節の外は直さない)")
+    outside = outside_the_repo(files)
     missing = [path for path in files if not (Path(repo) / path).is_file()]
-    if missing:
+    if outside:
+        errors.append(f"files: {', '.join(outside)} は repo からの相対 path でない (`files` と `tests` のファイルは repo からの相対 path で渡す。repo の外の計画は `plan` に渡す)")
+    elif missing:
         errors.append(f"files: {', '.join(missing)} が無い")
-    elif files and not changed_files(repo, files):
-        errors.append("files: 渡したファイルがどれも HEAD から変わっていない (受け入れテストを書いたファイル、足した補助と期待値のファイル、repo の中の計画を渡す)")
+    elif written_files and not changed_files(repo, written_files):
+        errors.append("files: 渡したファイルがどれも HEAD から変わっていない (`tests` に受け入れテストを書いたファイルを、`files` に足した補助と期待値のファイルを渡す)")
     for test in mapping:
         if not AC_ID.fullmatch(test["ac"]) or not test["name"] or "\n" in test["name"]:
             errors.append(f"tests: 対応 {test} の AC-ID かテスト名が読めない")
-        elif test["file"] not in files:
-            errors.append(f"tests: {test['ac']} のテストのファイル {test['file']} が files に無い")
+        elif not test["file"]:
+            errors.append(f"tests: {test['ac']} の対応にテストのファイルが無い (`file` に repo からの相対 path を書く)")
     for key, reasons in (("rewrites", rewrites), ("new_dirs", new_dirs)):
         errors.extend(f"{key}: {target or '名前の無い項目'} の理由が無い" for target, reason in reasons.items() if not target or not reason)
     if errors:
         return None, errors
-    plan, errors = locate_plan(repo, str(spec.get("plan") or ""), files)
+    plan, errors = locate_plan(repo, named, files)
     if errors:
         return None, errors
     errors, kinds = plan_findings(plan, {test["ac"] for test in mapping})
     if not mapping and not errors:
-        ignored = [key for key in ("spike", "implemented", *(() if worktree else ("guard_command", "impl_tests"))) if spec.get(key)]
+        ignored = [key for key in ("spike", "implemented", *(() if worktree else ("guard_command", "impl_tests"))) if given.get(key)]
         return plan, without_criteria(repo, plan, files, ignored, worktree, check_command, {"command": guard_command, "rewrites": rewrites}, implementation_tests)
     errors.extend(f"implemented: {ac} はテストを対応させた `[規則]` の基準でない" for ac in implemented if kinds.get(ac, "rule") != "rule" or ac not in {test["ac"] for test in mapping})
     root = Path(repo).resolve()
@@ -796,7 +905,7 @@ def examine(repo, spec_text):
         elif worktree and not guard_command and (guard_files or implementation_tests):
             errors.append(f"guard: 残ったリスクの表の既存のテストと実装のテストを実装のある tree で流すコマンドを `guard_command` に渡す (結果を {REPORT_PLACEHOLDER} に JUnit XML か RSpec の JSON で書く)")
         if worktree:
-            errors += unwritten_document_findings(repo, review, files)
+            errors += unwritten_document_findings(repo, review, files, plan)
     aside = SetAside(repo, outside_paths(repo, files))
     if worktree and not errors and not aside.paths:
         errors.append("worktree: 渡したファイルの外に変更が無い (実装が作業ツリーに無い。実装が HEAD に入っているなら `worktree` を渡さず、標準入力の JSON の \"implemented\" に基準を挙げる)")
@@ -850,7 +959,7 @@ def without_criteria(repo, plan, files, ignored, worktree, check_command, guard,
         if not errors and not outside_paths(repo, files):
             errors.append("worktree: 計画の外に変更が無い (実装が作業ツリーに無い。実装が HEAD に入っているなら `worktree` を渡さない)")
         if not errors:
-            errors += unwritten_document_findings(repo, sections["MECE Review"][0], files)
+            errors += unwritten_document_findings(repo, sections["MECE Review"][0], files, plan)
     if worktree and not errors:
         errors = (run_check(repo, check_command) if check_command else []) or guard_findings(repo, {**guard, "files": guard_files, "plan": plan}, implementation_tests, "作業ツリーの実装")
     if errors:
@@ -980,17 +1089,17 @@ def check_in_tree(repo, aside, test_command, new_files, mapping, kinds, spike, c
     return errors
 
 
-def report(repo, named_plan):
+def report(repo, named):
     known = remembered(repo)[1]
-    named = Path(named_plan).expanduser()
-    key = str((named if named.is_absolute() else Path(repo) / named).resolve()) if named_plan else next(reversed(known), "")
+    key = str(named_plan(repo, named).resolve()) if named else next((plan for plan in reversed(known) if "outcome" in known[plan]), "")
     if not key:
         return ["report: `check` が通った計画の記録が無い (計画の path を渡す)"]
+    outcome = known.get(key, {}).get("outcome", {})
     try:
-        print("\n".join(final_answer(Path(key), known.get(key, {}))))
+        print("\n".join(final_answer(Path(key), outcome)))
     except (OSError, KeyError, IndexError):
         return [f"plan: 計画 {key} から最終回答を組み立てられない (4 節と `- Gate:` の行を確かめる)"]
-    return ["report: 直近の `check` が落ちている (先頭の理由を直して流し直す)"] if known.get(key, {}).get("failed") else []
+    return ["report: 直近の `check` が落ちている (先頭の理由を直して流し直す)"] if outcome.get("failed") else []
 
 
 def main(argv=None, stdin=None):
