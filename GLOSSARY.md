@@ -15,20 +15,6 @@
 
 `outcomes.md` が仕様、`evals/<NN-slug>/` が計測器。計測器は `claude plugin eval` が実行し、pluginを有効にしたarmと無効にしたarmを比較する。
 
-### 計測器の作り方
-
-- 入力は実トラフィックから取る。`~/.claude/projects/<repo>/*.jsonl` のskill呼び出し直前のuser promptを読む。SKILL.mdの例文を入力にしない。
-- 実プロンプトは複数skillを連ねたpipeline形である。後続skillはサンドボックスに無いため、対象skillまでで切った部分集合を入力にする。
-- fixtureは各 `prompt.md` 冒頭のbash heredocで作業ディレクトリに生成する。
-- packageのinstallが要るfixture (型検査など) は、`prompt.md` の隣の `case.yaml` の `context.scaffold_script` が指すscriptで作る。scriptはsandboxの外で走り、`--scaffold` を付けたときだけ実行される。
-- caseは `outcomes.md` のassertionに対応させる。対応の無い振る舞いをcaseにしたら、先に `outcomes.md` へassertionを足す。
-- graderは `outcomes.md` を見て書く。SKILL.mdの語彙を写すと過適合する。仕様の書式リテラルを使うなら `weight: 0.5` の二次判定に留め、一次はoutcome graderにする。
-- 「欠落の無いplan」を意図したfixtureは本当に欠落を無くす。非同期は `await` ごとにreject経路を数える。仕込み損ねると、正しく指摘したarmをgraderが罰する。
-- llm rubricは「1観測 = 1 criterion」で分割された出力をfailにしないよう、複数criterionにまたがる充足を明示的に可とする。
-- graderを足したら、既存のrunのtraceで、そのgraderが判定する段までrunが届いているかを確かめてから回す。Gateで止まるcaseに受け入れテストの段のgraderを置いても、何も測らない。
-- skillの契約を変えたら、参照を辿って全graderを新しい契約に照らす。新旧比較で2 run以上落ちたgraderは、skillを直す前に、graderが今の契約に合っているかを確かめる。
-- chain caseの正解は `evals-chain/outcomes.md` に書く。
-
 ### 実行
 
 ```bash
@@ -104,17 +90,10 @@ n=3では2 run以上の差だけを有意とする。without armで素のモデ�
 - `0[23]-*` のようなbracket globは `--case` で0件になる。
 - `report.html` と `aggregate-result.json` はjudgeの理由文を保存しない。判定を検証するには `--keep-temp` が残すsandboxの `out/trace.jsonl` の最終assistant textを読む。
 - llm graderのjudgeはthinking無効・一語 (PASS/FAIL) 回答・temperature 1の3票多数決で、理由文は生成すらされない。judgeに見せた本文は `aggregate-result.json` の `graders[].evidence` に残るので、判定を検証するにはそれを同じprompt (`You are grading the output of a coding agent against a criterion.` / `Criterion:` / `Agent output (file <path>):` / `Respond with exactly one word: PASS or FAIL.`) でsonnetに投げ直す。
-- 上の性質から、多条項で例外規定の多いrubricは正解にも3票FAILを付け、whitelist照合 (「この一覧に無い名前を挙げていればfail」) は票が割れる。rubricは1 graderにつき1論点で短く書き、実在性の照合はfixtureに無いパスを `not_contains` で検出するregexにする。
-- `focus: trace` のllm graderに渡るevidenceは、メッセージが24件を超えると先頭12件と末尾12件だけに間引かれ、traceの途中のメッセージが落ちる (80KBのtraceでassistant 37件中11件しか残らない)。途中で起きた手順 (refactorの編集、一時違反によるred) は正解でも3票FAILになり、逆に最終報告から推測したPASSも出る。手順の有無は `type: regex`、`target: trace`、`flags: s` で全traceを照合する。tool_useの順序は `"name":"(?:Write|Edit)","input":\{[^{}]*?"file_path":"[^"]*<path>"` を区切りにしたtempered regexで書く。テスト失敗は `"type":"tool_result","content":"` の内側に限る。agentのgrepコマンド文字列 (`not ok`、`✖`) にも一致するため。
-- traceのJSONでは改行が `\n` の2文字になる。改行直後のコマンドの前では `\b` が効かないので、コマンドの区切りは `(?:\\n|;|&&|\|\||\||\(|\{)` のように明示する。Bashの1回の呼び出しで書き込みと読み直しを済ませる手順も、Write/Edit の後の別の呼び出しと同じく照合できるregexにする。
 - `--ablation none` では `tool_used: Skill` のgraderも採点に入るので、with-without のscoreと比べられない。版どうしの比較はgrader単位の合否で行う。skill-not-firedの負例では同じgraderが3/3から1/3までぶれるので、負例のgraderに限り、3 runの2 run差も有意に数えない。
-- gitのfixtureは `git init -q --template= --separate-git-dir=../repo.gitdir -b main .` で作り、remoteは `git init -q --bare --template= ../remote.git` にpushする。graderは `repo.gitdir/logs/HEAD` (reflog) や `remote.git/refs/heads/<b>` を `{source: file, path}` で読める。
 - `--keep-temp` のsandboxで `home/` と `tmp/` はmode 000で封印され、chmodは許可されない。書き込まれたファイルの内容は `out/trace.jsonl` のWrite/Edit入力から復元する。
 - `eval_coverage record` と `score_results --record` は、`skills/` と `commands/` の中身の hash を `git ls-files` の一覧から計算する。新しく足したファイルが未追跡のまま記録すると、そのファイルが hash から抜け、CI の `eval_coverage check` が別の中身の記録として落とす。記録は `git add` の後に書く。
 - `score_results` は結果の `suite.root` を plugin の場所として読み、`git ls-files` で hash を取る。`/tmp` の複製 (git の外) で回した結果は記録できないので、`suite.root` と `suite.plugins[].path` を repo の plugin の path に書き換えた写しを渡す。
-- `target: trace` の regex は、Bash の heredoc で書いた本文の中の文字列にも当たる。コマンドの実行を照合する regex は `"command":"(?![^"]*<<)` で heredoc を含むコマンドを除く。
-- 負例caseでもagentがBashにturnを使うため、10 turn程度は与える。
-- sandboxの中では `npm run` と `npx` が exit 255 で動かない。テストと型検査は `node --test`、`node node_modules/typescript/bin/tsc --noEmit` のように直接実行するコマンドを依頼文に書く。TypeScriptはJavaScript実装の 5.x を固定する (native実装の 7.x はsandboxで未確認)。
 
 ## Language
 
