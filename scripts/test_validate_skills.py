@@ -106,7 +106,20 @@ class ValidateSkillsTest(unittest.TestCase):
                 root / ".claude-plugin" / "marketplace.json",
                 json.dumps(marketplace, indent=2) + "\n",
             )
+            self._write_readme(root)
             yield root
+
+    def _write_readme(self, root):
+        names = sorted(path.name for path in (root / "plugins").iterdir())
+        rows = []
+        for name in names:
+            skill = root / "plugins" / name / "skills" / name / "SKILL.md"
+            description = next(
+                (line[len("description: "):] for line in skill.read_text(encoding="utf-8").splitlines() if line.startswith("description: ")),
+                "",
+            ) if skill.is_file() else ""
+            rows.append(f"| [`{name}`](./plugins/{name}/skills/{name}/SKILL.md) | {description} |")
+        self._write(root / "README.md", "# t\n\n| Plugin | Purpose |\n|---|---|\n" + "\n".join(rows) + "\n")
 
     def assert_valid(self, root):
         self.assertEqual([], validate_repository(root))
@@ -443,6 +456,45 @@ class ValidateSkillsTest(unittest.TestCase):
             files={"agents/reviewer.md": "# Reviewer agent\n"}
         ) as root:
             self.assert_invalid(root, "agents/reviewer.md")
+
+
+    def test_readme_needs_one_row_per_plugin_with_the_skill_description(self):
+        with self.repository(additional_plugins=[{"plugin_name": "other-skill"}]) as root:
+            readme = root / "README.md"
+            text = readme.read_text(encoding="utf-8")
+            readme.write_text("\n".join(line for line in text.splitlines() if "other-skill" not in line) + "\n", encoding="utf-8")
+            self.assert_invalid(root, "README.md", "one row per plugin")
+
+        with self.repository() as root:
+            readme = root / "README.md"
+            readme.write_text(readme.read_text(encoding="utf-8").replace("A disposable test skill.", "Stale purpose."), encoding="utf-8")
+            self.assert_invalid(root, "README.md", "description")
+
+    def test_readme_plugin_table_must_not_be_split_into_categories(self):
+        with self.repository(additional_plugins=[{"plugin_name": "other-skill"}]) as root:
+            readme = root / "README.md"
+            lines = readme.read_text(encoding="utf-8").splitlines()
+            split = lines[:-1] + ["", "## Other", "", "| Plugin | Purpose |", "|---|---|", lines[-1]]
+            readme.write_text("\n".join(split) + "\n", encoding="utf-8")
+            self.assert_invalid(root, "README.md", "one table")
+
+    def test_readme_rows_follow_plugin_name_order(self):
+        with self.repository(additional_plugins=[{"plugin_name": "other-skill"}]) as root:
+            readme = root / "README.md"
+            lines = readme.read_text(encoding="utf-8").splitlines()
+            readme.write_text("\n".join(lines[:-2] + [lines[-1], lines[-2]]) + "\n", encoding="utf-8")
+            self.assert_invalid(root, "README.md", "name order")
+
+    def test_commands_must_be_named_after_the_plugin(self):
+        with self.repository() as root:
+            self._write(root / "plugins" / "sample-skill" / "commands" / "sample-skill.md", "x\n")
+            self.assert_valid(root)
+            self._write(root / "plugins" / "sample-skill" / "commands" / "other.md", "x\n")
+            self.assert_invalid(root, "commands/other.md", "commands must be exactly")
+
+    def test_dotenv_is_rejected_because_skill_text_gets_no_shell_expansion(self):
+        with self.repository(body=ESSENCE_BODY.replace("Do one thing.", "Read the token from .env first.")) as root:
+            self.assert_invalid(root, "'.env' is not allowed")
 
 
 if __name__ == "__main__":

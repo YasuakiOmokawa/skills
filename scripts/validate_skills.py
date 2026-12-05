@@ -39,6 +39,8 @@ _SKILL_BODY_MAX_CHARS = 2000
 _SKILLS_KEEPING_VERIFICATION_BRANCH = {"build-poc": 2344}
 _UNMEASURED = "未計測"
 _GRADER_REFERENCE_RE = re.compile(r"\(grader: ([^()]+)\)\s*$")
+_README_ROW_RE = re.compile(r"^\|(?!\s*-)(?!\s*Plugin\s*\|).*\|\s*$", re.MULTILINE)
+_DOTENV_RE = re.compile(r"(?<![A-Za-z0-9_.-])\.env(?![A-Za-z0-9_-])")
 
 
 class _ErrorCollector:
@@ -386,6 +388,8 @@ def _validate_instruction_surfaces(
         errors.add(path, "argument surface '$ARGUMENTS' is not allowed")
     if "${ARGUMENTS}" in markdown:
         errors.add(path, "argument surface '${ARGUMENTS}' is not allowed")
+    if _DOTENV_RE.search(markdown):
+        errors.add(path, "'.env' is not allowed; read machine settings from ~/.claude/skills-config/<plugin>/*.md")
     for match in _POSITIONAL_ARGUMENT_RE.finditer(markdown):
         errors.add(path, f"positional argument surface '{match.group(0)}' is not allowed")
     for option in dict.fromkeys(_LONG_OPTION_RE.findall(markdown)):
@@ -655,6 +659,46 @@ def _validate_grader_traceability(
             errors.add(path, f"grader '{grader}' is referenced by more than one assertion (lines {', '.join(map(str, lines))})")
 
 
+def _validate_commands_layout(
+    plugin_name: str, plugin_root: Path, errors: _ErrorCollector
+) -> None:
+    commands_root = plugin_root / "commands"
+    if not commands_root.is_dir():
+        return
+    for child in sorted(commands_root.iterdir(), key=lambda path: path.name):
+        if child.name != f"{plugin_name}.md":
+            errors.add(child, f"commands must be exactly plugins/{plugin_name}/commands/{plugin_name}.md")
+
+
+def _skill_description(root: Path, plugin_name: str) -> str | None:
+    path = root / "plugins" / plugin_name / "skills" / plugin_name / "SKILL.md"
+    if not path.is_file():
+        return None
+    parsed = _parse_frontmatter(path, _ErrorCollector(root))
+    return None if parsed is None else parsed[0].get("description")
+
+
+def _validate_readme(root: Path, plugin_names: set[str], errors: _ErrorCollector) -> None:
+    path = root / "README.md"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        errors.add(path, "missing README.md")
+        return
+    expected = [
+        f"| [`{name}`](./plugins/{name}/skills/{name}/SKILL.md) | {_skill_description(root, name)} |"
+        for name in sorted(plugin_names)
+    ]
+    rows = [match.group(0).rstrip() for match in _README_ROW_RE.finditer(text)]
+    table = "\n".join(["| Plugin | Purpose |", "|---|---|", *expected])
+    if rows != expected or table not in text:
+        errors.add(
+            path,
+            "plugin table must be one table with one row per plugin in name order: "
+            "| [`<name>`](./plugins/<name>/skills/<name>/SKILL.md) | <SKILL.md description> |",
+        )
+
+
 def validate_repository(root: Path) -> list[str]:
     """Return every validation error for *root* in stable relative-path order."""
 
@@ -692,7 +736,10 @@ def validate_repository(root: Path) -> list[str]:
         )
         _validate_skill_layout(plugin_name, plugin_root, known_skills, errors)
         _validate_agent_markdown(plugin_root, errors)
+        _validate_commands_layout(plugin_name, plugin_root, errors)
         _validate_outcomes(plugin_root, errors)
+
+    _validate_readme(root, directory_names, errors)
 
     return errors.render()
 

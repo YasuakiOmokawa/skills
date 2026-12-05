@@ -44,17 +44,21 @@ def tally(results: list[dict]) -> dict[str, dict[str, int]]:
 
 def coverage_errors(plugin: str, record: dict | None, digest: str, cases: set[str]) -> list[str]:
     where = f"plugins/{plugin}/evals/{RECORD_NAME}"
+    remedy = (
+        f"after git add, run `python3 -m scripts.eval_coverage record plugins/{plugin} <result.json>...` "
+        f"or `python3 -m scripts.eval_coverage waive plugins/{plugin} \"<reason>\"`"
+    )
     if record is None:
-        return [f"{where}: shipped content changed, so record an eval run (or a waiver) with scripts/eval_coverage.py"]
+        return [f"{where}: shipped content changed; {remedy}"]
     errors = []
     if record.get("shipped_sha256") != digest:
-        errors.append(f"{where}: recorded run is for different shipped content; rerun the suite or record a waiver")
+        errors.append(f"{where}: recorded run is for different shipped content; {remedy}")
     waived = record.get("waived")
     if isinstance(waived, str) and waived.strip():
         return errors
     missing = sorted(cases - set(record.get("cases") or {}))
     if missing:
-        errors.append(f"{where}: cases not run: {', '.join(missing)}")
+        errors.append(f"{where}: cases not run: {', '.join(missing)}; {remedy}")
     return errors
 
 
