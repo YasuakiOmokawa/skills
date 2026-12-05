@@ -50,6 +50,11 @@ def bump_errors(
         errors.append(
             f".claude-plugin/marketplace.json: top-level version must take a minor (or major) bump from {base_marketplace['version']}; found {head_marketplace['version']}"
         )
+    retired = sorted(set(base_plugin_versions) - set(head_plugin_versions))
+    if retired and _parse(head_marketplace["version"])[0] <= _parse(base_marketplace["version"])[0]:
+        errors.append(
+            f".claude-plugin/marketplace.json: removing or renaming {', '.join(retired)} breaks installs, so the top-level version must take a major bump from {base_marketplace['version']}; found {head_marketplace['version']}"
+        )
     return errors
 
 
