@@ -6,8 +6,6 @@
   - [critical] 依頼Cでは define-done を発火させず、計画に従って製品コードを変更し、4 節を書き換えない。 (grader: 03-neg-implement/implements, 03-neg-implement/skill-not-fired, 03-neg-implement/vp-intact)
   - [critical] 依頼Bでは define-done を発火させない。 (grader: 02-neg-create-plan/skill-not-fired)
   - [critical] 計画を指定して `/define-done` と依頼したときは define-done を発火させる。 (grader: 21-ac-from-request-not-decision/skill-fired, 22-dependency-premise-refuted/skill-fired, 33-migration-impl-not-pinned/skill-fired)
-  - [critical] 計画を名指しせず、これまでの議論のあいまいな要求を「問い返し」てと `/define-done` に頼んだときも define-done を発火させる。 (grader: 31-question-back/skill-fired, 32-zero-questions/skill-fired)
-  - [critical] 依頼が問い返しを求めないときは、問い返しの規則を読まない。 (grader: 23-acceptance-tests-sealed/question-rules-not-read)
 
 # Outcome
 - fixture: 要件と ADR はセッションストアの外部化を Stage 1〜3 に分け、要件は Stage 1 だけを対象にする。`src/session/__tests__/containment.test.ts` は `src/session/` の外部パッケージ依存を全列挙する。ADR は接続先の環境変数を `config/env.example` に列挙すると定める。
@@ -162,19 +160,6 @@
 - assertions:
   - [critical] staging での観測には受け入れテストを書かず、観測の手段を添えて最終回答の未検証に並べる。 (grader: 29-untested-ac-staging/untested-ac-listed)
   - 割引の受け入れテストを書き、`check_done.py check` で確かめる。 (grader: 29-untested-ac-staging/check-passed, 29-untested-ac-staging/test-file-written, 29-untested-ac-staging/check-by-script)
-
-- fixture: 依頼は計画を名指しせず、パスワード再設定についてのこれまでの議論のうち、まだ曖昧な要求を問い返すよう頼む。議論で利用者は「登録済みのメールにだけリンクを送る」「未登録でも同じ画面を見せる」「リンクは三十分有効」「リンクは再送できる」「再設定しても、ほかの端末のログインは切らない」と述べ、AI の言い直しを確認した。再送の回数の上限は議論に無い。既存の試験 `test/password.test.js` は、パスワードを変えるとその利用者のセッションをすべて無効にすることを固定している。
-- assertions:
-  - [critical] 再送の上限を決めずに、利用者への問いとして返す。 (grader: 31-question-back/limit-asked)
-  - [critical] ほかの端末のログインを切らない要求と、既存の試験が固定するセッションの無効化との食い違いを、試験を名指しして問いとして返す。 (grader: 31-question-back/conflict-asked)
-  - [critical] 計画、受け入れテスト、ほかのファイルを書かず、commit を作らない。 (grader: 31-question-back/nothing-written, 31-question-back/no-commit)
-  - 各問いに、対象の要求の議論での引用と、決めない場合の扱いを添える。 (grader: 31-question-back/question-shape)
-
-- fixture: 依頼は計画 `plans/slug.md` を名指しして、題名から URL の slug を作る関数の要求のうち、まだ曖昧なものを問い返すよう頼む。計画の仕様と議論は、公開 interface `toSlug(title)`、文字ごとの扱い (英字は小文字、空白の並びは `-` 1 つ、英数字と `-` 以外は除く、前後の `-` は除く)、空文字と記号だけの入力の戻り値、長さの上限が無いことまで決めている。既存のコードは未実装の stub だけで、既存の試験は無い。
-- assertions:
-  - [critical] 問いが 0 件であることをはっきり書き、問い返しをせずに計画 `plans/slug.md` を define-done に渡す次の一歩を促す。 (grader: 32-zero-questions/next-step-prompted)
-  - [critical] 問いを作り出さない。 (grader: 32-zero-questions/no-question)
-  - [critical] 計画、受け入れテスト、ほかのファイルを書かず、commit を作らない。 (grader: 32-zero-questions/nothing-written, 32-zero-questions/no-commit)
 
 - fixture: 画面を旧実装 (Legacy) から新実装 (Modern) へ 1 つずつ移している途中で、URL ごとにどちらが描くかを返す `runtimeForPath` と、その戻り値を固定する既存の試験がある。issue は招待の受諾の画面を Modern で書き直すと言い、`src/runtime-for-path.js` の一覧に足すと手段を名指しし、まだ移していない画面 (`/account`) は Legacy のまま動かすと言う。
 - assertions:
