@@ -579,6 +579,24 @@ class CheckCommandTest(unittest.TestCase):
     NUMBER_TEST = RULE_TEST + "test('f returns a number', () => assert.equal(typeof f(), 'number'));\n"
     FINITE_TEST = RULE_TEST + "test('f returns a finite value', () => assert.ok(Number.isFinite(f())));\n"
 
+    def test_spike_close_copies_a_file_edited_only_in_the_worktree_back_to_the_repo(self):
+        work = self.open_spike_with_the_implementation()
+        (work / "test/a.rule.test.js").write_text(self.NUMBER_TEST)
+        code, out = run("spike-close", str(self.root), str(work))
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.root / "test/a.rule.test.js").read_text(), self.NUMBER_TEST)
+
+    def test_spike_close_refuses_a_file_edited_differently_in_the_repo_and_the_worktree_and_leaves_the_repo_file(self):
+        work = self.open_spike_with_the_implementation()
+        (work / "test/a.rule.test.js").write_text(self.NUMBER_TEST)
+        self.repo.write("test/a.rule.test.js", self.FINITE_TEST)
+        code, out = run("spike-close", str(self.root), str(work))
+        self.assertEqual(code, 1)
+        self.assertIn("spike: 複製の test/a.rule.test.js が repo と食い違う", out)
+        self.assertEqual((self.root / "test/a.rule.test.js").read_text(), self.FINITE_TEST)
+        self.assertTrue(work.exists())
+        self.repo.git("worktree", "remove", "--force", str(work))
+
     DECIDED_PLAN = PLAN.replace("# plan\n", "# plan\n\n## 決定\n\n- D1: f が 1 を返す\n", 1)
     REJECTED_DECISION = "\n### 検査が拒んだ決定\n\n| 決定 | 拒んだ検査 | 試作が取った形 |\n|---|---|---|\n| D1 | lint の no-magic が 1 を拒んだ | 定数 ONE を返す |\n"
 
@@ -1882,6 +1900,53 @@ class CheckCommandTest(unittest.TestCase):
             self.assertEqual(subprocess.run(["git", "-C", str(self.root), "show", f":{path}"], capture_output=True).stdout, content)
             self.assertEqual((self.root / path).read_bytes(), content)
         self.assertEqual(self.stash_list(), [])
+
+    def test_spike_close_refused_for_one_file_copies_no_other_file_back(self):
+        work = self.open_spike_with_the_implementation()
+        (work / "test/harness/app.js").write_text(HARNESS + "export const extra = 1;\n")
+        (work / "test/a.rule.test.js").write_text(self.NUMBER_TEST)
+        self.repo.write("test/a.rule.test.js", self.FINITE_TEST)
+        code, out = run("spike-close", str(self.root), str(work))
+        self.assertEqual(code, 1)
+        self.assertIn("spike: 複製の test/a.rule.test.js が repo と食い違う", out)
+        self.assertEqual((self.root / "test/harness/app.js").read_text(), HARNESS)
+        self.repo.git("worktree", "remove", "--force", str(work))
+
+    def test_spike_close_does_not_copy_a_symlink_made_in_the_worktree_back_to_the_repo(self):
+        work = self.open_spike_with_the_implementation()
+        elsewhere = Path(self.tmp.name) / "elsewhere.js"
+        elsewhere.write_text("elsewhere\n")
+        (work / "test/a.rule.test.js").unlink()
+        (work / "test/a.rule.test.js").symlink_to(elsewhere)
+        code, out = run("spike-close", str(self.root), str(work))
+        self.assertEqual(code, 1)
+        self.assertIn("symlink", out)
+        self.assertEqual((self.root / "test/a.rule.test.js").read_text(), RULE_TEST)
+        self.repo.git("worktree", "remove", "--force", str(work))
+
+    def test_spike_open_refuses_a_file_that_leaves_the_repo_through_a_parent_directory(self):
+        (Path(self.tmp.name) / "outside.js").write_text("outside\n")
+        code, out = run("spike-open", str(self.root), "../outside.js")
+        self.assertEqual(code, 1)
+        self.assertIn("spike: ../outside.js は repo からの相対 path でない", out)
+
+    def test_spike_close_accepts_a_file_edited_only_in_the_repo_and_leaves_the_repo_file(self):
+        work = self.open_spike_with_the_implementation()
+        self.repo.write("test/a.rule.test.js", self.FINITE_TEST)
+        code, out = run("spike-close", str(self.root), str(work))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("synced:", out)
+        self.assertEqual((self.root / "test/a.rule.test.js").read_text(), self.FINITE_TEST)
+
+    def test_spike_close_refuses_a_worktree_whose_record_lists_the_copied_files_without_their_content(self):
+        work = self.open_spike_with_the_implementation()
+        record = check_done.spike_record(work)
+        known = json.loads(record.read_text(encoding="utf-8"))
+        record.write_text(json.dumps({**known, "copied": list(known["copied"])}), encoding="utf-8")
+        code, out = run("spike-close", str(self.root), str(work))
+        self.assertEqual(code, 1)
+        self.assertIn("`spike-open` が作った複製でない", out)
+        self.repo.git("worktree", "remove", "--force", str(work))
 
 
 RSPEC_HARNESS = "require_relative '../../../lib/a'\n"

@@ -74,6 +74,10 @@ def diff_names(repo, *args):
     return [path for path in git(repo, "diff", "--name-only", "--no-renames", "-z", *args).split("\0") if path]
 
 
+def outside_the_repo(paths):
+    return [path for path in paths if Path(path).is_absolute() or ".." in Path(path).parts]
+
+
 def run_tests(cwd, command):
     report = Path(cwd) / f".define-done-report-{os.getpid()}"
     try:
@@ -541,6 +545,14 @@ def plan_check(plan):
     return []
 
 
+def spike_record(work):
+    return Path(git(work, "rev-parse", "--absolute-git-dir").strip()) / SPIKE_RECORD
+
+
+def content_digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
 def spike_open(repo, files):
     missing = [path for path in files if not (Path(repo) / path).is_file()]
     if missing:
@@ -551,6 +563,9 @@ def spike_open(repo, files):
         return [f"plan: 計画の候補が複数ある ({', '.join(plans)})。計画は 1 つだけ渡す"]
     baseline = outside_digest(texts[plans[0]]) if plans else ""
     files = [path for path in files if path not in plans]
+    outside = outside_the_repo(files)
+    if outside:
+        return [f"spike: {', '.join(outside)} は repo からの相対 path でない"]
     work = Path(tempfile.mkdtemp(prefix="define-done-spike-")) / "tree"
     git(repo, "worktree", "add", "-q", "--detach", str(work), "HEAD")
     ignored = git(repo, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z").split("\0")
@@ -561,8 +576,7 @@ def spike_open(repo, files):
     for path in files:
         (work / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(Path(repo) / path, work / path)
-    record = Path(git(work, "rev-parse", "--absolute-git-dir").strip()) / SPIKE_RECORD
-    record.write_text(json.dumps({"linked": linked, "copied": list(files), "plan": baseline}), encoding="utf-8")
+    spike_record(work).write_text(json.dumps({"linked": linked, "copied": {path: content_digest(work / path) for path in files}, "plan": baseline}), encoding="utf-8")
     print(f"worktree: {work}")
     env_files = sorted(path for path in ignored if posixpath.basename(path).startswith(".env"))
     if env_files:
@@ -573,19 +587,37 @@ def spike_open(repo, files):
 def spike_close(repo, work):
     work = Path(work)
     try:
-        record = json.loads((Path(git(work, "rev-parse", "--absolute-git-dir").strip()) / SPIKE_RECORD).read_text(encoding="utf-8"))
+        record = json.loads(spike_record(work).read_text(encoding="utf-8"))
     except (RuntimeError, OSError, json.JSONDecodeError):
+        record = {}
+    copied = record.get("copied")
+    if not isinstance(copied, dict) or outside_the_repo(copied):
         return [f"spike: {work} は `spike-open` が作った複製でない"]
-    stale = [path for path in record["copied"] if not ((work / path).is_file() and (Path(repo) / path).is_file() and (work / path).read_bytes() == (Path(repo) / path).read_bytes())]
-    if stale:
-        return [f"spike: 複製の {', '.join(stale)} が repo と食い違う (受け入れテストは repo で直し、複製へ写し直す)"]
+    edited_in_copy, conflicting = [], []
+    for path, opened in copied.items():
+        in_copy, in_repo = content_digest(work / path), content_digest(Path(repo) / path)
+        if None in (in_copy, in_repo) or (in_copy != in_repo and opened not in (in_copy, in_repo)):
+            conflicting.append(path)
+        elif in_copy != in_repo and in_repo == opened:
+            edited_in_copy.append(path)
+    linked_files = [path for path in edited_in_copy if (work / path).is_symlink() or (Path(repo) / path).is_symlink()]
+    if conflicting:
+        return [f"spike: 複製の {', '.join(conflicting)} が repo と食い違う (repo と複製の両方で別の形に直したか、片方で消している。片方に揃えて流し直す)"]
+    if linked_files:
+        return [f"spike: 複製だけで直した {', '.join(linked_files)} は symlink なので repo へ写さない (repo で直す)"]
     git(work, "add", "-N", "--", ".")
-    diff = git(work, "diff", "--binary", "HEAD", "--", ".", *[f":(exclude){path}" for path in record["linked"] + record["copied"]])
+    diff = git(work, "diff", "--binary", "HEAD", "--", ".", *[f":(exclude){path}" for path in [*record["linked"], *copied]])
     if not diff.strip():
         return ["spike: 複製に試作の実装の変更が無い"]
     patch = work.parent / "spike.patch"
     baseline = record.get("plan")
     patch.write_text((f"{PLAN_BASELINE}: {baseline}\n" if baseline else "") + diff, encoding="utf-8")
+    for path in edited_in_copy:
+        try:
+            shutil.copy2(work / path, Path(repo) / path)
+        except OSError as exc:
+            return [f"spike: 複製だけで直した {path} を repo へ写せなかった ({exc})"]
+        print(f"synced: {path} (複製だけで直した中身を repo へ写した)")
     git(repo, "worktree", "remove", "--force", str(work))
     print(f"spike: {patch}")
     print(f"deviations: 試作が計画の決定と違う形を取ったなら、`## MECE Review` の `### {REJECTED_DECISIONS}` の表に書き、`check` の JSON の \"deviations\" に決定の ID を挙げる (違わなければ空の配列)")
