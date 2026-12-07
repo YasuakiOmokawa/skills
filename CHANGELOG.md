@@ -5,6 +5,17 @@ All notable changes to omokawa-skills will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v25.0.0 - 2026-12-07
+
+### Removed
+
+- **`define-done` (破壊的: plugin を廃止):** 実利用の記録と、3 issue で define-done の有無を比べた対照実験で、define-done の後に issue になるバグを減らす効果が見えなかったので、plugin を消した。define-done を使わない群は、当時の define-done (8.0.0) を使う群より時間が 17%、費用が 13% 少なく、レビューの指摘の数と、満たさない要求の数は、事前に決めた線に届く差が無かった。測定値と、採らなかった形は `docs/adr/0006-retire-define-done.md` に書いた。define-done 専用だった次のものも消した。
+  - `evals-chain/` と、`lint_evals` の chain の suite の扱い
+  - `scripts/eval/` の変異の採点 (`mutant/`、`mutant_score.py`、`score_results.py`) と、その unit test
+  - `scripts/test_check_done.py`
+  - ADR 0001〜0005 と、GLOSSARY の define-done の契約、承認の例外、受け入れテストの採点、完了の定義の用語
+- 導入済みの環境では `claude plugin uninstall define-done` で外す。
+
 ## v24.0.0 - 2026-12-05
 
 ### Removed
