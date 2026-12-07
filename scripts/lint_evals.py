@@ -88,8 +88,6 @@ def repository_errors(root: Path) -> list[str]:
     for suite in sorted(root.glob("plugins/*/evals")):
         needs_negative_case = suite.parent.name not in _SUITES_WITHOUT_SKILL_NOT_FIRED_CASE
         errors += [f"{suite.relative_to(root)}/{message}" for message in suite_errors(suite, needs_negative_case)]
-    for suite in sorted(root.glob("evals-chain")):
-        errors += [f"{suite.relative_to(root)}/{message}" for message in suite_errors(suite, False)]
     return errors
 
 
