@@ -37,35 +37,6 @@ python3 scripts/eval/rejudge.py /tmp/<name>-new.json <NN> plugins/<name>/evals/<
 
 `mkvariant.py` は4番目以降の引数に渡した句を SKILL.md から1箇所ずつ消した版を作る (句を外した版の with run)。`compare.py` はカンマ区切りで複数の結果を1列に合算する (`--case` で再実行した分を足す)。`@plugins/<name>` は `last-run.json` が case ごとに記録した `startedAt` から `evals/results/<startedAt>/aggregate-result.json` を読む。新しい結果を `eval_coverage record` する前なら、旧版の記録になる。results は gitignore なので、記録を書いたマシンでだけ読める。`rejudge.py` は FAIL した run の evidence を同じ criterion で sonnet に3票判定し直す。llm judge が多条項の rubric を誤って FAIL にしたかを確かめるのに使う。
 
-### 翻訳の質 (define-done)
-
-define-done の受け入れテストは、runner の外で決定論的に採点する (runner には出力にコマンドを流す grader が無い)。題材ごとに `scripts/eval/mutant/<題材>/` に次を置き、eval の case の dir に `mutant.json` (`{"subject": "scripts/eval/mutant/<題材>", "tests": "<受け入れテストの置き場所の dir>/"}`) を置く。採点は、その dir の下に agent が書いたファイル (受け入れテスト、補助、期待値のファイル) をすべて復元し、`*.test.js` を受け入れテストとして流す。
-
-- `subject.json`: `{"target": "<テストが import する製品コードの path>", "references": [...]}`。`references` は省略すると `["reference.js"]`
-- `reference.js` (と `references` に挙げた他の参照実装): 要求どおりの実装。2 つ目以降は、資料が決めていない振る舞い (状態コード、上限、境界ちょうど) だけを変える。テストはすべての参照実装で通るときだけ有効と数え、資料に無い値を期待するテストは、推測が 1 つ目と一致しても無効になる
-- `stub.js`: 変更前のコード (受け入れテストが落ちるべき状態)
-- `mutants.json`: 要求を破る手書きの変種。`find` と `replace`、離れた箇所を変えるなら `edits` の列で書き、各 `find` は参照実装にちょうど 1 回当たる。実バグの修正前を写した変種は id を `real-` で始める
-- `test/hidden.test.js`: 自己検査用の隠しテスト
-
-手書きの変種と隠しテストは、題材の資料が決めていることだけを破り、確かめる。隠しテストの名前と変種の `requirement` には、根拠の文 (`S-n`、要件の番号、用語集の項目) を書く。資料が二通りに読める点を片方の読みで破る変種を置くと、曖昧さを未決の判断として返す define-done が、推測して書いた素のモデルより低く出る。
-
-```bash
-python3 -I scripts/eval/mutant_score.py scripts/eval/mutant/<題材> scripts/eval/mutant/<題材> test/hidden.test.js
-(cd plugins/define-done && claude plugin eval . --case <case> --ablation with-without --keep-temp ... --json /tmp/<name>.json)
-python3 -m scripts.eval.score_results /tmp/<name>.json --record
-```
-
-1 行目は計測器の自己検査で、隠しテストがすべての参照実装で通り、手書きの変種を全部落とすことを確かめる。2 行目は `--keep-temp` を必ず付ける。3 行目は trace から受け入れテストと補助を `<name>.json.restored/` に復元し、arm ごとの表を出し、`evals/mutant-record.json` に shipped の中身の hash ごとに記録する。sandbox を消すのは 3 行目の後にする。見る数は次のとおり。
-
-- 全テストが有効な run: 資料に無い値や振る舞いを期待するテストを書かなかった run
-- 要件適合度: 有効なテストで落とした手書きの変種 / 全変種
-- バグ検出率: 有効なテストで落とした自動の変異 / 隠しテストが落とせる自動の変異。自動の変異は比較・論理・算術演算子の入れ替え、数値の ±1、真偽値の反転、`!` の除去、式の文の削除で作り、隠しテストも落とせないものは等価とみなす
-- テストを書いた run: 書かなかった run は最終回答から Gate での停止とそれ以外を分ける
-
-### コードの水準 (chain eval)
-
-`evals-chain/<case>/` の case は frontmatter の `plugins:` に define-done を置き、repo root から `claude plugin eval . --eval-dir evals-chain --ablation with-without --keep-temp` で走らせる。依頼文は成果物 (受け入れテストの置き場所と、実装するファイル) を平文で書き、作業の最後に両方を `cat` で表示させる。エージェントは製品コードを heredoc や `python3 -` で書き換えるので、trace の Write/Edit からは最終状態を再現できない。`score_results` は最後の `cat` の出力を最終状態とし、`mutant.json` に `"code": true` があれば、製品コードに隠しテストを流して「隠しテストを全部通したコード」を数える。Gate で止まった run は「Gate で停止」と数え、Gate で止まらずに製品コードが stub のままの run を「未実装」と数える。
-
 ### 改善ルーティン
 
 1. 仕様変更を `outcomes.md` のassertionとして先に書く。
@@ -92,8 +63,7 @@ n=3では2 run以上の差だけを有意とする。without armで素のモデ�
 - llm graderのjudgeはthinking無効・一語 (PASS/FAIL) 回答・temperature 1の3票多数決で、理由文は生成すらされない。judgeに見せた本文は `aggregate-result.json` の `graders[].evidence` に残るので、判定を検証するにはそれを同じprompt (`You are grading the output of a coding agent against a criterion.` / `Criterion:` / `Agent output (file <path>):` / `Respond with exactly one word: PASS or FAIL.`) でsonnetに投げ直す。
 - `--ablation none` では `tool_used: Skill` のgraderも採点に入るので、with-without のscoreと比べられない。版どうしの比較はgrader単位の合否で行う。skill-not-firedの負例では同じgraderが3/3から1/3までぶれるので、負例のgraderに限り、3 runの2 run差も有意に数えない。
 - `--keep-temp` のsandboxで `home/` と `tmp/` はmode 000で封印され、chmodは許可されない。書き込まれたファイルの内容は `out/trace.jsonl` のWrite/Edit入力から復元する。
-- `eval_coverage record` と `score_results --record` は、`skills/` と `commands/` の中身の hash を `git ls-files` の一覧から計算する。新しく足したファイルが未追跡のまま記録すると、そのファイルが hash から抜け、CI の `eval_coverage check` が別の中身の記録として落とす。記録は `git add` の後に書く。
-- `score_results` は結果の `suite.root` を plugin の場所として読み、`git ls-files` で hash を取る。`/tmp` の複製 (git の外) で回した結果は記録できないので、`suite.root` と `suite.plugins[].path` を repo の plugin の path に書き換えた写しを渡す。
+- `eval_coverage record` は、`skills/` と `commands/` の中身の hash を `git ls-files` の一覧から計算する。新しく足したファイルが未追跡のまま記録すると、そのファイルが hash から抜け、CI の `eval_coverage check` が別の中身の記録として落とす。記録は `git add` の後に書く。
 
 ## Language
 

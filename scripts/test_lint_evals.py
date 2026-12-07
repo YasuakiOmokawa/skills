@@ -65,15 +65,6 @@ class LintEvalsTest(unittest.TestCase):
         errors = self.errors_for(graders={"outcome": OUTCOME_GRADER, "fired": FIRED_GRADER})
         self.assertTrue(any("no negative case" in error for error in errors))
 
-    def test_chain_suite_needs_no_negative_case(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            case_dir = root / "evals-chain" / "chain-a"
-            (case_dir / "graders").mkdir(parents=True)
-            (case_dir / "prompt.md").write_text("task\n", encoding="utf-8")
-            (case_dir / "graders" / "done.md").write_text(OUTCOME_GRADER, encoding="utf-8")
-            self.assertEqual([], repository_errors(root))
-
     def test_this_repository_passes(self):
         self.assertEqual([], repository_errors(Path(__file__).resolve().parent.parent))
 
