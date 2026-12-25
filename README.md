@@ -24,6 +24,7 @@ npx skills add YasuakiOmokawa/skills
 | [`model-data`](./plugins/model-data/skills/model-data/SKILL.md) | 業務要求を既存のスキーマやSQLに照らしてモデル化し、一貫したデータモデル、必要に応じたDBML、データ設計、エンティティ関係、スキーマ整合性についての根拠付きの指摘を作る必要があるときに使う。 |
 | [`purge-private-vocab`](./plugins/purge-private-vocab/skills/purge-private-vocab/SKILL.md) | 渡された定義により対象読者にとっての意味を確認できるとき、依頼で許可された読み手向け文書の内輪の用語を置き換える。 |
 | [`qa-ui`](./plugins/qa-ui/skills/qa-ui/SKILL.md) | 観測可能な確認項目、期待状態、アクセス可能な描画済みページ、許可された操作が依頼で示されているとき、実装済みUIを検証する。 |
+| [`verify-invariants`](./plugins/verify-invariants/skills/verify-invariants/SKILL.md) | 実装差分が、並行する操作、ロック、件数の上限や下限、状態遷移、入力の幅が広い関数に触れるとき、守るべき不変条件をモデル検査 (Blood) と性質テストで調べ、見つけた反例を対象リポジトリのテストに残す。 |
 
 `create-design-doc` は、存在する場合だけ `~/.claude/skills-config/create-design-doc/` のテンプレートと参考文書を使い、なければ取得済み根拠へ縮退する。
 

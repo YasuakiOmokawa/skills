@@ -1,0 +1,22 @@
+namespace invariant_model.admins_tests
+
+priv fn all_proved(sweep: invariant_model.admins.Sweep) -> bool {
+    sweep.explored > 0 && sweep.proved == sweep.explored
+}
+
+test "without a lock, the last admins can leave together" {
+    assert !all_proved(invariant_model.admins.every_combination(3, .NoLock, false))
+}
+
+test "locking the admin rows keeps an admin through four transactions" {
+    assert all_proved(invariant_model.admins.every_combination(4, .AdminRows, false))
+}
+
+test "locking the admin rows can deadlock" {
+    assert !all_proved(invariant_model.admins.every_combination(3, .AdminRows, true))
+}
+
+test "locking the team row keeps an admin and never deadlocks through four transactions" {
+    assert all_proved(invariant_model.admins.every_combination(4, .TeamRow, false))
+    assert all_proved(invariant_model.admins.every_combination(4, .TeamRow, true))
+}

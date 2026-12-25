@@ -1,0 +1,60 @@
+namespace invariant_model
+
+priv fn op_name(op: admins.Op) -> str {
+    match op {
+        .Unused => "unused",
+        .Promote { target, by } => "user${by} promotes user${target}",
+        .Leave { who } => "user${who} leaves",
+    }
+}
+
+priv fn role_name(r: admins.Role) -> str {
+    match r { .Absent => "absent", .Member => "member", .Admin => "admin" }
+}
+
+priv fn phase_name(p: admins.Phase) -> str {
+    match p {
+        .Check => "check", .SelectRows => "select rows to lock", .LockRows => "lock a row", .Write => "write",
+        .Count => "count", .Commit => "commit", .Done => "done",
+    }
+}
+
+pub fn story(m: admins.Admins) -> str {
+    let out = ""
+    let states: Vec<admins.State> = []
+    verify.Model.init(m, mut states)
+    let s = states[0]
+    match admins.explore(m) {
+        .Violated { id, witness: .Trace { steps, .. }, .. } => {
+            for a in steps {
+                let .Some(after) = verify.Model.step(m, s, a) else { return out }
+                match a {
+                    .Step { tx } => { out.push("  [${op_name(m.ops[tx])}] ${phase_name(s.phase[tx])}") },
+                    .AbortDeadlocked { tx } => { out.push("  [${op_name(m.ops[tx])}] aborted by the deadlock detector") },
+                }
+                if !(after.committed == s.committed) {
+                    out.push(" => ${role_name(after.committed[0])}, ${role_name(after.committed[1])}, ${role_name(after.committed[2])}")
+                }
+                out.push("\n")
+                s = after
+            }
+            out.push("  ${id.text()}\n")
+        },
+        .Proved { stats: .Graph { states, .. } } => { out.push("  no violation in ${states} states\n") },
+        _ => { out.push("  undecided\n") },
+    }
+    out
+}
+
+priv fn report(title: str, sweep: admins.Sweep) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("${title}: ${sweep.proved} of ${sweep.explored} combinations hold\n")?
+    if sweep.first_failure is .Some(m) { std.sys.Stdio.write_out(story(m))? }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    report("no lock, 3 transactions", admins.every_combination(3, .NoLock, false))?
+    report("admin rows, 4 transactions", admins.every_combination(4, .AdminRows, false))?
+    report("admin rows, 3 transactions, deadlock", admins.every_combination(3, .AdminRows, true))?
+    report("team row, 4 transactions", admins.every_combination(4, .TeamRow, false))?
+    report("team row, 4 transactions, deadlock", admins.every_combination(4, .TeamRow, true))?
+}
