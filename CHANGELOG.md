@@ -5,6 +5,12 @@ All notable changes to omokawa-skills will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v25.1.0 - 2026-12-25
+
+### Added
+
+- **`verify-invariants` 1.0.0:** 実装差分が触れる不変条件を、並行する操作の順番は Blood の `verify` によるモデル検査で、値と操作列は実装そのものを呼ぶ性質テストで調べ、再現した反例を対象リポジトリの落ちるテストとして残す。動くモデルのテンプレート (`assets/model-template/`、Blood 0.0.22 に固定) と、Postgres のロックの挙動を使い捨てのコンテナで確かめる `scripts/postgres-facts.sh` を同梱する。2 case を両 arm で 3 run ずつ回し、with は両 case 1.00、without は正例 0.75・負例 1.00 だった。suite が測るのは性質テストの側だけで、モデル検査は未計測。
+
 ## v25.0.0 - 2026-12-07
 
 ### Removed

@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "omokawa-skills",
-  "version": "25.0.0",
+  "version": "25.1.0",
   "description": "Plan-driven development workflow を構成する個別 skill 群。必要なものだけ install 可能",
   "owner": {
     "name": "Yasuaki Omokawa",
@@ -150,6 +150,18 @@
       "source": "./plugins/check-pr",
       "skills": [
         "./skills/check-pr"
+      ],
+      "category": "productivity",
+      "homepage": "https://github.com/YasuakiOmokawa/skills",
+      "license": "MIT"
+    },
+    {
+      "name": "verify-invariants",
+      "description": "実装差分が、並行する操作、ロック、件数の上限や下限、状態遷移、入力の幅が広い関数に触れるとき、守るべき不変条件をモデル検査 (Blood) と性質テストで調べ、見つけた反例を対象リポジトリのテストに残す。",
+      "version": "1.0.0",
+      "source": "./plugins/verify-invariants",
+      "skills": [
+        "./skills/verify-invariants"
       ],
       "category": "productivity",
       "homepage": "https://github.com/YasuakiOmokawa/skills",
