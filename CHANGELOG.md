@@ -5,6 +5,25 @@ All notable changes to omokawa-skills will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v26.0.0 - 2026-12-26
+
+### Changed
+
+- **`verify-invariants` 2.0.0 (破壊的: モデルの書き方と `check-model.sh` の引数を変える):** モデルは、表・操作・条件・版を書く 1 ファイルになった。操作は、段階を手で分けた状態機械ではなく、実装と同じ順に並べた SQL の文で書く。ロック、外部キー、一意制約、デッドロック、全部の順番、反例の手順、赤の確認は、同梱のエンジン (`assets/interleave/`) が受け持つ。`check-model.sh` の引数はディレクトリからファイルに変わり、1.0.0 の雛形から作ったモデルは動かない。理由、比べた候補、測定値は `docs/adr/0007-verify-invariants-models-statements.md` に書いた。
+- **調べる範囲:** 「3〜4 操作の組み合わせ」から、「途中で止まる操作が N 個、その隙間にほかの操作が何回でも」に変えた。1.0.0 の雛形が 4 操作まで違反なしと示していた、管理者の行だけをロックする守りは、延べ 5 操作で破れた。同じ順番を Postgres 16.8 に流して、管理者が 0 人になることを確かめた。
+- **Postgres の挙動:** 11 個の事実を人がモデルへ写す表 (`references/postgres-locking.md`、`scripts/postgres-facts.sh`) を消し、2 つのトランザクションの順番 66,125 通りを本物に流してエンジンの答えと照らす `scripts/check-postgres.sh` に替えた。14 と 16.8 で差は 0 件。
+- **eval:** 2 case を両 arm で 3 run ずつ回し、with は両 case 1.00、without は正例 0.75・負例 1.00 で、1.0.0 と同じだった。suite の sandbox では Blood が動かないので、モデル検査の側は suite では測っていない。
+
+### Added
+
+- **`crashes: true`:** 版に付けると、どの操作もどこかで落ちうるものとして調べる。
+- **`tests/check-engine.sh`:** エンジンの回帰テスト。見つかった誤りと範囲の約束を、1 つずつ小さなモデルにした 11 本を検査する。
+- **CI (`.github/workflows/verify-invariants.yml`):** このスキルのファイルを変える PR で、雛形のモデルの検査、回帰テスト、Postgres との照合を流す。
+
+### Fixed
+
+- **使い捨ての Postgres が volume を残す:** 1.0.0 の `postgres-facts.sh` は、container を消しても匿名 volume を残していた。新しい `check-postgres.sh` は、データを tmpfs に置き、volume を作らない。前の版を流した環境では、`docker volume ls -f dangling=true` に残っていることがある。
+
 ## v25.1.0 - 2026-12-25
 
 ### Added
