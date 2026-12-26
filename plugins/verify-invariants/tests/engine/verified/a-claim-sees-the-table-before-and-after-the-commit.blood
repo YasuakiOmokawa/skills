@@ -1,0 +1,59 @@
+namespace model
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum User { Ann, Bob }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Key { Coupon, Use { user: User }, Owner { user: User } }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Row { Present }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Op { Redeem { user: User }, Resign { user: User } }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Rule { UsedOnce, UsedByAnOwner }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Change { DropCouponLock, DropOwnerLock }
+
+pub fn contents(key: Key) -> Vec<Option<Row>> {
+    match key { .Use { .. } => [.None], _ => [.Some(.Present)] }
+}
+
+pub fn references(key: Key, row: Row) -> Vec<db.Reference> { [] }
+
+pub fn holds(rule: Rule, r: db.Rows, resting: bool) -> bool {
+    true
+}
+
+pub fn versions() -> Vec<db.Version> {
+    [
+        db.Version { changes: [.DropCouponLock], breaks: [.UsedOnce] },
+        db.Version { changes: [.DropOwnerLock], breaks: [.UsedByAnOwner] },
+    ]
+}
+
+pub fn run(op: Op, mut t: db.Tx) fails { db.Paused } {
+    match op {
+        .Redeem { user } => {
+            if !t.changed(.DropOwnerLock) { t.lock("lock the owner", .Share) { key, _ => key == .Owner { user } }? }
+            t.check("the user is an owner") { r => r.row(.Owner { user }) is .Some(_) }?
+            if !t.changed(.DropCouponLock) { t.lock("lock the coupon", .Update) { key, _ => key == .Coupon }? }
+            t.check("the coupon is unused") { r => !uses(r).any() }?
+            t.insert("use the coupon", .Use { user }, .Present)?
+            if t.changed(.DropOwnerLock) {
+                t.commit_claiming(.UsedByAnOwner) { before, after => before.row(.Owner { user }) is .Some(_) }?
+            } else {
+                t.commit_claiming(.UsedOnce) { before, after => uses(after).len() == 1 }?
+            }
+        },
+        .Resign { user } => {
+            t.delete("resign") { key, _ => key == .Owner { user } }?
+            t.commit()?
+        },
+    }
+}
+
+priv fn uses(r: db.Rows) -> db.Keys { r.find { key, _ => key is .Use { .. } } }

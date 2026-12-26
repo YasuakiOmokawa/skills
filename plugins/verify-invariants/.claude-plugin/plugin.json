@@ -1,7 +1,7 @@
 {
   "name": "verify-invariants",
   "description": "実装差分が、並行する操作、ロック、件数の上限や下限、状態遷移、入力の幅が広い関数に触れるとき、守るべき不変条件をモデル検査 (Blood) と性質テストで調べ、見つけた反例を対象リポジトリのテストに残す。",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": {
     "name": "Yasuaki Omokawa",
     "url": "https://github.com/YasuakiOmokawa"

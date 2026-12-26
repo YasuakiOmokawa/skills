@@ -1,0 +1,66 @@
+namespace conform
+
+@derive(Copy)
+priv struct Pair { rows: db.Rows, sessions: [db.Session; 2] }
+
+priv struct Line { session: u64, sql: str, expected: str }
+
+priv fn around(p: Pair, me: u64) -> db.Around {
+    let other = p.sessions[1 - me]
+    db.Around { held: other.held, advisory: other.advisory, written: other.written, changes: 0, watched: 0, pace: .Statement, telling: true }
+}
+
+priv fn go(p: Pair, me: u64, mut lines: Vec<Line>) -> Option<Pair> {
+    let resumed = p.sessions[me].started
+    let .Some(step) = db.step(p.sessions[me], p.rows, around(p, me)) else { return .None }
+    let expected = match step.outcome { .Waits | .Pauses => "waits", .Violates => "error", _ => if step.told[0] == "COMMIT" { "COMMIT" } else { "${step.affected}" } }
+    lines.push(Line { session: me, sql: if resumed { "" } else { step.told[0].clone() }, expected })
+    if step.outcome == .RolledBack { lines.push(Line { session: me, sql: "ROLLBACK", expected: "ROLLBACK" }) }
+    let n = p
+    n.sessions[1 - me].forget(step.removed)
+    n.sessions[me] = step.me
+    n.rows = step.rows
+    .Some(n)
+}
+
+priv fn table(rows: db.Rows) -> str {
+    let out = ""
+    for id in db.all<model.ParentId>() { if rows.row(.Parent { id }) is .Some(_) { out.push("parent ${db.Finite.index(id) + 1};") } }
+    for id in db.all<model.ChildId>() { if rows.row(.Child { id }) is .Some(.Child { of, on }) { out.push("child ${model.number(id)} ${db.Finite.index(of) + 1} ${model.state(on)};") } }
+    if rows.row(.Note) is .Some(_) { out.push("note 1 2;") }
+    if rows.row(.Pointer) is .Some(.Pointer { to_second }) { out.push(if to_second { "pointer 1 2;" } else { "pointer 1 -;" }) }
+    out
+}
+
+priv fn walk(p: Pair, start: str, lines: Vec<Line>, mut paths: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for me in 0..2 {
+        if p.sessions[me].started {
+            let more = lines.clone()
+            if go(p, me, mut more) is .Some(n) { walk(n, start, more, mut paths)?; return }
+        }
+    }
+    let ended = true
+    for me in 0..2 {
+        if !p.sessions[me].started {
+            let more = lines.clone()
+            if go(p, me, mut more) is .Some(n) { ended = false; walk(n, start, more, mut paths)? }
+        }
+    }
+    if ended {
+        paths += 1
+        std.sys.Stdio.write_out("${paths}\t0\t\t${start}\t\n")?
+        for i in 0..lines.len() { std.sys.Stdio.write_out("${paths}\t${i + 1}\ts${lines[i].session}\t${lines[i].sql}\t${lines[i].expected}\n")? }
+        std.sys.Stdio.write_out("${paths}\t${lines.len() + 1}\t\t\t${table(p.rows)}\n")?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let ops = db.all<model.Op>()
+    let paths: u64 = 0
+    for rows in interleave.starts() {
+        for a in 0..ops.len() { for b in a..ops.len() {
+            walk(Pair { rows, sessions: [db.Session.of(.Some(ops[a])), db.Session.of(.Some(ops[b]))] }, table(rows), [], mut paths)?
+        } }
+    }
+    0
+}

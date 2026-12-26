@@ -1,0 +1,46 @@
+namespace model
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Side { Left, Right }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Key { Stock, Seat { n: Side } }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Row { Full, Lent, Taken }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Op { Sit { n: Side }, Audit }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Rule { NothingIsLentWhileBothSeatsAreTaken }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Change { LendDuringTheAudit }
+
+pub fn contents(key: Key) -> Vec<Option<Row>> {
+    match key { .Stock => [.Some(.Full)], _ => [.None] }
+}
+
+pub fn references(key: Key, row: Row) -> Vec<db.Reference> { [] }
+
+pub fn holds(rule: Rule, r: db.Rows, resting: bool) -> bool {
+    r.row(.Stock) == .Some(.Full) || r.row(.Seat { n: .Left }) is .None || r.row(.Seat { n: .Right }) is .None
+}
+
+pub fn versions() -> Vec<db.Version> {
+    [db.Version { changes: [.LendDuringTheAudit], breaks: [.NothingIsLentWhileBothSeatsAreTaken] }]
+}
+
+pub fn run(op: Op, mut t: db.Tx) fails { db.Paused } {
+    match op {
+        .Sit { n } => {
+            t.outside("take the seat") { mut r => r.put(.Seat { n }, .Taken) }?
+            t.outside("leave the seat") { mut r => r.remove(.Seat { n }) }?
+        },
+        .Audit => {
+            if t.changed(.LendDuringTheAudit) { t.outside("lend the stock") { mut r => r.put(.Stock, .Lent) }? }
+            t.outside("return the stock") { mut r => r.put(.Stock, .Full) }?
+        },
+    }
+}

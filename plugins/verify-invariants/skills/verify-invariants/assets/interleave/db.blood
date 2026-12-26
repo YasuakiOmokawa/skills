@@ -1,0 +1,412 @@
+namespace db
+
+pub const MOST_KEYS: u64 = 32
+priv const DISCARDED: u64 = 8
+
+@derive(Copy)
+pub struct Paused {}
+
+@derive(Copy, Eq)
+pub enum Strength { KeyShare, Share, NoKeyUpdate, Update }
+
+@derive(Copy, Eq)
+pub enum OnDelete { Cascade, Restrict, Becomes(model.Row) }
+
+@derive(Copy)
+pub struct Reference { pub to: model.Key, pub on_delete: OnDelete }
+
+pub struct Version { pub changes: Vec<model.Change>, pub breaks: Vec<model.Rule>, pub crashes: bool = false }
+
+pub fn set_of(changes: Vec<model.Change>) -> u32 {
+    let set: u32 = 0
+    for change in changes { set |= bit(Finite.index(change)) }
+    set
+}
+
+@derive(Copy, Eq)
+pub enum Pace { Snapshot, Statement, Whole }
+
+@derive(Copy, Eq)
+pub struct Keys { priv bits: u32 }
+
+pub fn Keys.has(k: Keys, key: model.Key) -> bool { k.bits & bit(Finite.index(key)) != 0 }
+pub fn Keys.any(k: Keys) -> bool { k.bits != 0 }
+pub fn Keys.len(k: Keys) -> u64 {
+    let n: u64 = 0
+    for i in 0..keys() { if k.bits & bit(i) != 0 { n += 1 } }
+    n
+}
+
+@derive(Copy, Eq, Hash)
+pub struct Rows { priv cells: [Option<model.Row>; 32] }
+
+pub fn Rows.none() -> Rows {
+    Rows { cells: [
+        .None, .None, .None, .None, .None, .None, .None, .None, .None, .None, .None, .None, .None, .None, .None, .None,
+        .None, .None, .None, .None, .None, .None, .None, .None, .None, .None, .None, .None, .None, .None, .None, .None,
+    ] }
+}
+
+pub fn Rows.row(r: Rows, key: model.Key) -> Option<model.Row> { r.cells[Finite.index(key)] }
+pub fn Rows.put(mut r: Rows, key: model.Key, row: model.Row) { r.cells[Finite.index(key)] = .Some(row) }
+pub fn Rows.remove(mut r: Rows, key: model.Key) { r.cells[Finite.index(key)] = .None }
+
+pub fn Rows.find(r: Rows, matches: (model.Key, model.Row) -> bool from {}) -> Keys {
+    let found: u32 = 0
+    for i in 0..keys() { if r.cells[i] is .Some(row) { if matches(Finite.at(i), row) { found |= bit(i) } } }
+    Keys { bits: found }
+}
+
+pub fn Rows.dangling(r: Rows, backwards: bool) -> Option<(u64, OnDelete)> {
+    for n in 0..keys() {
+        let i = nth(n, backwards)
+        if r.cells[i] is .Some(row) {
+            for to in model.references(Finite.at(i), row) { if r.row(to.to) is .None { return .Some((i, to.on_delete)) } }
+        }
+    }
+    .None
+}
+
+@derive(Copy, Eq, Ord, Hash)
+pub struct Session {
+    pub op: Option<model.Op>,
+    pub at: u8,
+    pub committed_at: u8,
+    pub started: bool,
+    pub todo: u32,
+    pub written: u32,
+    pub removed: u32,
+    pub cascaded: u32,
+    pub advisory: u32,
+    pub held: [u32; 4],
+    pub results: [u32; 9],
+}
+
+pub fn Session.of(op: Option<model.Op>) -> Session {
+    Session { op, at: 0, committed_at: 0, started: false, todo: 0, written: 0, removed: 0, cascaded: 0, advisory: 0, held: [0, 0, 0, 0], results: [0, 0, 0, 0, 0, 0, 0, 0, 0] }
+}
+
+pub fn Session.forget(mut s: Session, removed: Keys) { s.todo = s.todo & ~removed.bits }
+
+@derive(Copy)
+pub struct Around { pub held: [u32; 4], pub advisory: u32, pub written: u32, pub changes: u32, pub watched: u32, pub pace: Pace, pub backwards: bool = false, pub telling: bool }
+
+@derive(Copy, Eq)
+pub enum Outcome { Waits, Pauses, PausesBetweenRows, Done, RolledBack, Violates }
+
+pub struct Tx {
+    priv me: Session,
+    priv rows: Rows,
+    priv view: Rows,
+    priv around: Around,
+    priv cursor: u8,
+    priv cell: u64,
+    priv acted: bool,
+    priv stopped: bool,
+    priv recorded: Rows,
+    priv records_pending: bool,
+    priv outcome: Outcome,
+    priv rule_broken: Option<model.Rule>,
+    priv affected: u64,
+    priv removed: Keys,
+    priv told: Vec<str>,
+}
+
+priv fn keys() -> u64 { Finite.size<model.Key>() }
+priv fn nth(n: u64, backwards: bool) -> u64 { if backwards { keys() - 1 - n } else { n } }
+priv fn bit(i: u64) -> u32 { 1u32 << i.to_u32() }
+priv fn Strength.rank(s: Strength) -> u64 { match s { .KeyShare => 0, .Share => 1, .NoKeyUpdate => 2, .Update => 3 } }
+
+priv fn Tx.stop(mut t: Tx, outcome: Outcome) fails { Paused } {
+    t.outcome = outcome
+    t.stopped = true
+    fail Paused {}
+}
+
+priv fn Tx.the_model_must_not_catch_paused(t: Tx) requires !t.stopped {}
+
+priv fn Tx.next(mut t: Tx, what: view str) -> bool fails { Paused } {
+    t.the_model_must_not_catch_paused()
+    if t.cursor < t.me.at { t.cursor += 1; return false }
+    let so_far = t.outcome
+    if t.acted && t.around.pace != .Whole { t.stop(so_far)? }
+    if t.around.telling { t.told.push(if t.me.started { "${what} (resumes)" } else { what.to_owned() }) }
+    true
+}
+
+priv fn Tx.at_most_eight_statements_that_return_a_value(mut t: Tx) -> u64 requires t.cell < DISCARDED {
+    t.cell += 1
+    t.cell - 1
+}
+
+priv fn Tx.uncommitted(t: Tx) -> bool { t.cursor > t.me.committed_at }
+
+priv fn Tx.done(mut t: Tx) {
+    t.acted = true
+    t.me.started = false
+    t.me.todo = 0
+    t.me.at += 1
+    t.cursor += 1
+    t.outcome = .Done
+}
+
+priv fn Tx.wait(mut t: Tx) fails { Paused } {
+    if t.around.pace == .Statement { t.me.started = true }
+    t.stop(.Waits)?
+}
+
+priv fn Tx.already_held(t: Tx, s: Strength) -> u32 {
+    let held: u32 = 0
+    for own in s.rank()..4 { held |= t.me.held[own] }
+    held
+}
+
+priv fn Tx.keep_constraint(mut t: Tx, holds: bool) fails { Paused } {
+    if !holds { t.stop(.Violates)? }
+}
+
+priv fn Tx.hold(mut t: Tx, i: u64, s: Strength) fails { Paused } {
+    if t.already_held(s) & bit(i) != 0 { return }
+    for other in (3 - s.rank())..4 { if t.around.held[other] & bit(i) != 0 { t.wait()? } }
+    t.me.held[s.rank()] |= bit(i)
+}
+
+priv fn OnDelete.left(d: OnDelete) -> Option<model.Row> { if d is .Becomes(row) { .Some(row) } else { .None } }
+
+priv fn Tx.let_others_in(mut t: Tx, held_before: [u32; 4]) fails { Paused } {
+    if t.around.pace == .Snapshot && t.me.held != held_before { t.stop(.PausesBetweenRows)? }
+}
+
+priv fn Tx.cascade_again(mut t: Tx) {
+    if t.me.cascaded == 0 { return }
+    for backwards in 0..2 {
+        while t.view.dangling(backwards == 1) is .Some(child) {
+            if t.me.cascaded & bit(child.0) == 0 { break }
+            t.view.cells[child.0] = child.1.left()
+        }
+    }
+}
+
+priv fn Tx.write(mut t: Tx, i: u64, row: Option<model.Row>) {
+    t.me.written |= bit(i)
+    if row is .None { t.me.removed |= bit(i) }
+    t.view.cells[i] = row
+}
+
+priv fn Tx.refer(mut t: Tx, key: model.Key, row: model.Row, before: Option<model.Row>) fails { Paused } {
+    for r in model.references(key, row) {
+        let kept = false
+        if before is .Some(old) { for o in model.references(key, old) { if o.to == r.to { kept = true } } }
+        if !kept {
+            t.keep_constraint(t.view.row(r.to) is .Some(_))?
+            t.hold(Finite.index(r.to), .KeyShare)?
+        }
+    }
+}
+
+priv fn Tx.touch(mut t: Tx, cell: u64, what: view str, strength: Strength, writes: bool, ordered: bool, matches: (model.Key, model.Row) -> bool from {}, becomes: model.Row -> Option<model.Row> from {}) -> Keys fails { Paused } {
+    let now = t.next(what)?
+    let backwards = t.around.backwards && !ordered
+    let before = t.view
+    if now && !t.me.started {
+        t.me.todo = before.find(matches).bits
+        t.me.started = true
+        if t.around.pace == .Snapshot && t.me.todo & ~t.already_held(strength) != 0 { t.stop(.Pauses)? }
+    }
+    if now || t.uncommitted() {
+        for i in 0..keys() { if t.me.results[cell] & bit(i) != 0 { t.view.cells[i] = if before.cells[i] is .Some(row) { becomes(row) } else { .None } } }
+        t.cascade_again()
+    }
+    if now {
+        let held_before = t.me.held
+        for n in 0..keys() {
+            let i = nth(n, backwards)
+            if t.me.todo & bit(i) != 0 {
+                if !ordered { t.let_others_in(held_before)? }
+                if t.view.cells[i] is .Some(row) {
+                    t.hold(i, strength)?
+                    if matches(Finite.at(i), row) { t.me.results[cell] |= bit(i); if writes { t.write(i, becomes(row)) } }
+                }
+                t.me.todo = t.me.todo & ~bit(i)
+            }
+        }
+        for i in 0..keys() {
+            if t.me.results[cell] & bit(i) != 0 { if t.view.cells[i] is .Some(row) { t.refer(Finite.at(i), row, before.cells[i])? } }
+        }
+        while t.me.removed != 0 && t.view.dangling(backwards) is .Some(child) {
+            t.let_others_in(held_before)?
+            if child.1 == .Restrict { t.hold(child.0, .KeyShare)?; t.keep_constraint(false)? }
+            t.hold(child.0, if child.1 == .Cascade { .Update } else { .NoKeyUpdate })?
+            t.write(child.0, child.1.left())
+            t.me.cascaded |= bit(child.0)
+        }
+        t.done()
+        t.affected = Keys { bits: t.me.results[cell] }.len()
+    }
+    Keys { bits: t.me.results[cell] }
+}
+
+priv fn Tx.add(mut t: Tx, what: view str, key: model.Key, row: model.Row, skip: bool) -> bool fails { Paused } {
+    let cell = t.at_most_eight_statements_that_return_a_value()
+    let i = Finite.index(key)
+    let now = t.next(what)?
+    if (now || t.uncommitted()) && t.me.results[cell] != 0 { t.view.put(key, row) }
+    if now {
+        if t.me.results[cell] == 0 {
+            if t.around.written & bit(i) != 0 { t.wait()? }
+            if t.view.row(key) is .Some(_) { t.keep_constraint(skip)?; t.done(); return false }
+            t.hold(i, .Update)?
+            t.write(i, .Some(row))
+            t.me.results[cell] = 1
+            t.me.started = true
+        }
+        t.refer(key, row, .None)?
+        t.done()
+        t.affected = 1
+    }
+    t.me.results[cell] != 0
+}
+
+pub fn Tx.changed(t: Tx, change: model.Change) -> bool { t.around.changes & bit(Finite.index(change)) != 0 }
+
+pub fn Tx.require(mut t: Tx, holds: bool) fails { Paused } {
+    if !holds { t.stop(.RolledBack)? }
+}
+
+pub fn Tx.check(mut t: Tx, what: view str, holds: Rows -> bool from {}) fails { Paused } {
+    if !t.next(what)? { return }
+    t.require(holds(t.view))?
+    t.done()
+}
+
+pub fn Tx.read(mut t: Tx, what: view str, value: Rows -> u32 from {}) -> u32 fails { Paused } {
+    let cell = t.at_most_eight_statements_that_return_a_value()
+    if t.next(what)? { t.me.results[cell] = value(t.view); t.done() }
+    t.me.results[cell]
+}
+
+pub fn Tx.list(mut t: Tx, what: view str, matches: (model.Key, model.Row) -> bool from {}) -> Keys fails { Paused } {
+    Keys { bits: t.read(what, { r => r.find(matches).bits })? }
+}
+
+pub fn Tx.select(mut t: Tx, what: view str, strength: Strength, matches: (model.Key, model.Row) -> bool from {}) -> Keys fails { Paused } {
+    t.touch(t.at_most_eight_statements_that_return_a_value(), what, strength, false, true, matches, { row => .Some(row) })?
+}
+
+pub fn Tx.lock(mut t: Tx, what: view str, strength: Strength, matches: (model.Key, model.Row) -> bool from {}) fails { Paused } {
+    let _ = t.touch(DISCARDED, what, strength, false, true, matches, { row => .Some(row) })?
+    t.me.results[DISCARDED] = 0
+}
+
+pub fn Tx.lock_in_any_order(mut t: Tx, what: view str, strength: Strength, matches: (model.Key, model.Row) -> bool from {}) fails { Paused } {
+    let _ = t.touch(DISCARDED, what, strength, false, false, matches, { row => .Some(row) })?
+    t.me.results[DISCARDED] = 0
+}
+
+pub fn Tx.update(mut t: Tx, what: view str, matches: (model.Key, model.Row) -> bool from {}, set: model.Row -> model.Row from {}) -> Keys fails { Paused } {
+    t.touch(t.at_most_eight_statements_that_return_a_value(), what, .NoKeyUpdate, true, false, matches, { row => .Some(set(row)) })?
+}
+
+pub fn Tx.delete(mut t: Tx, what: view str, matches: (model.Key, model.Row) -> bool from {}) -> Keys fails { Paused } {
+    t.touch(t.at_most_eight_statements_that_return_a_value(), what, .Update, true, false, matches, { _ => .None })?
+}
+
+pub fn Tx.insert(mut t: Tx, what: view str, key: model.Key, row: model.Row) fails { Paused } { let _ = t.add(what, key, row, false)? }
+pub fn Tx.insert_if_absent(mut t: Tx, what: view str, key: model.Key, row: model.Row) -> bool fails { Paused } { t.add(what, key, row, true)? }
+
+pub fn Tx.advisory(mut t: Tx, what: view str, key: model.Key) fails { Paused } {
+    if !t.next(what)? { return }
+    if t.around.advisory & bit(Finite.index(key)) != 0 { t.wait()? }
+    t.me.advisory |= bit(Finite.index(key))
+    t.done()
+    t.affected = 1
+}
+
+priv fn Tx.check_rules_midway(mut t: Tx) {
+    if t.around.pace != .Whole { return }
+    for i in 0..Finite.size<model.Rule>() { if t.around.watched & bit(i) != 0 && !model.holds(Finite.at(i), t.rows, false) { t.rule_broken = .Some(Finite.at(i)) } }
+}
+
+priv fn Tx.apply_now(mut t: Tx, cell: u64, what: view str, apply: (mut Rows) -> u32 from {}) -> u32 fails { Paused } {
+    if t.next(what)? {
+        let before = t.rows
+        t.me.results[cell] = apply(mut t.rows)
+        for i in 0..keys() { if t.rows.cells[i] != before.cells[i] { t.view.cells[i] = t.rows.cells[i]; t.recorded.cells[i] = t.rows.cells[i] } }
+        t.check_rules_midway()
+        t.done()
+    }
+    t.me.results[cell]
+}
+
+pub fn Tx.outside(mut t: Tx, what: view str, apply: (mut Rows) -> () from {}) fails { Paused } {
+    let _ = t.apply_now(DISCARDED, what, { mut r => apply(mut r); 0 })?
+}
+
+pub fn Tx.outside_value(mut t: Tx, what: view str, apply: (mut Rows) -> u32 from {}) -> u32 fails { Paused } {
+    t.apply_now(t.at_most_eight_statements_that_return_a_value(), what, apply)?
+}
+
+pub fn Tx.record(mut t: Tx, write: (mut Rows) -> () from {}) {
+    if t.cursor < t.me.committed_at { return }
+    write(mut t.recorded)
+    t.records_pending = true
+}
+
+priv fn Tx.publish(mut t: Tx) {
+    let before = t.rows
+    t.rows = t.view
+    for i in 0..keys() { if t.recorded.cells[i] != before.cells[i] { t.rows.cells[i] = t.recorded.cells[i] } }
+    t.view = t.rows
+    t.recorded = t.rows
+    t.records_pending = false
+    t.check_rules_midway()
+}
+
+pub fn Tx.commit_claiming(mut t: Tx, rule: model.Rule, holds: (Rows, Rows) -> bool from {}) fails { Paused } {
+    if t.next("COMMIT")? {
+        let before = t.rows
+        t.publish()
+        if t.around.watched & bit(Finite.index(rule)) != 0 && !holds(before, t.rows) { t.rule_broken = .Some(rule) }
+        t.removed = Keys { bits: t.removed.bits | t.me.removed }
+        t.done()
+        t.me = Session { op: t.me.op, at: t.me.at, committed_at: t.me.at, results: t.me.results, ..Session.of(.None) }
+    }
+}
+
+pub fn Tx.commit(mut t: Tx) fails { Paused } { t.commit_claiming(Finite.at(0), { before, after => true })? }
+
+pub struct Step { pub me: Session, pub ends_inside_transaction: bool, pub rows: Rows, pub outcome: Outcome, pub affected: u64, pub removed: Keys, pub rule_broken: Option<model.Rule>, pub told: Vec<str> }
+
+priv fn Tx.resume(me: Session, rows: Rows, around: Around) -> Tx {
+    Tx {
+        me, rows, view: rows, around, cursor: 0, cell: 0, acted: false, stopped: false, recorded: rows, records_pending: false,
+        outcome: .Done, rule_broken: .None, affected: 0, removed: Keys { bits: 0 }, told: [],
+    }
+}
+
+priv fn Tx.runs_to_the_end(mut t: Tx, op: model.Op) -> bool {
+    let ended = try { model.run(op, mut t)?; true } catch { Paused { .. } => false }
+    if ended { t.the_model_must_not_catch_paused() }
+    ended
+}
+
+priv fn Tx.inside_transaction(t: Tx) -> bool { t.records_pending || t.me.written != 0 || t.me.advisory != 0 || t.me.held != [0, 0, 0, 0] }
+
+pub fn step(me: Session, rows: Rows, around: Around) -> Option<Step> {
+    let .Some(op) = me.op else { return .None }
+    let t = Tx.resume(me, rows, around)
+    let ended = t.runs_to_the_end(op)
+    if t.outcome is .Waits | .Pauses | .PausesBetweenRows && (around.pace == .Whole || t.me == me) { return .None }
+    let next = if ended || t.outcome is .RolledBack | .Violates { Session.of(.None) } else { t.me }
+    .Some(Step {
+        me: next, ends_inside_transaction: ended && t.inside_transaction(), rows: t.rows, outcome: t.outcome,
+        affected: t.affected, removed: t.removed, rule_broken: t.rule_broken, told: t.told,
+    })
+}
+
+pub fn awaited(me: Session, rows: Rows, around: Around) -> Option<str> {
+    let .Some(op) = me.op else { return .None }
+    let t = Tx.resume(me, rows, around)
+    let _ = t.runs_to_the_end(op)
+    t.told.get_cloned(0)
+}

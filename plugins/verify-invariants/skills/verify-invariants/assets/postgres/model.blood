@@ -1,0 +1,150 @@
+namespace model
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum ParentId { P1, P2 }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum ChildId { C1, C2, C3 }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Key { Parent { id: ParentId }, Child { id: ChildId }, Note, Pointer }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Row { Parent, Child { of: ParentId, on: bool }, Note, Pointer { to_second: bool } }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Mode { KeyShare, Share, NoKeyUpdate, Update }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Op {
+    LockOnChildren,
+    LockParent { mode: Mode },
+    Switch { child: ChildId, on: bool },
+    SwitchAllOff,
+    Adopt,
+    DropChild { child: ChildId },
+    DropParent { id: ParentId },
+    AddChild { child: ChildId, of: ParentId },
+    AddChildIfAbsent,
+    AddParent,
+    Advisory,
+    SwitchBoth { backwards: bool },
+    LockThenSwitch,
+    ShareThenSwitch,
+    ReplaceChild,
+    AddThenDrop,
+    SwitchInTwoTransactions,
+    SwitchOffOnceThenAdd,
+    GiveUpWhenOff,
+    ClearPointer,
+    DropNote,
+    TouchNote,
+    LockNote,
+}
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Rule { OneKindOfReference }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Change { Nothing }
+
+pub fn holds(rule: Rule, r: db.Rows, resting: bool) -> bool { r.row(.Note) is .None || r.row(.Pointer) is .None }
+pub fn versions() -> Vec<db.Version> { [] }
+
+pub fn contents(key: Key) -> Vec<Option<Row>> {
+    match key {
+        .Parent { id: .P1 } => [.Some(.Parent)],
+        .Parent { id: .P2 } => [.None, .Some(.Parent)],
+        .Child { id: .C1 } => [.Some(.Child { of: .P1, on: true })],
+        .Child { id: .C2 } => [.None, .Some(.Child { of: .P1, on: true }), .Some(.Child { of: .P1, on: false })],
+        .Child { id: .C3 } => [.None],
+        .Note => [.None, .Some(.Note)],
+        .Pointer => [.None, .Some(.Pointer { to_second: true })],
+    }
+}
+
+pub fn references(key: Key, row: Row) -> Vec<db.Reference> {
+    match row {
+        .Parent => [],
+        .Child { of, .. } => [db.Reference { to: .Parent { id: of }, on_delete: .Cascade }],
+        .Note => [db.Reference { to: .Parent { id: .P2 }, on_delete: .Restrict }],
+        .Pointer { to_second } => if to_second { [db.Reference { to: .Parent { id: .P2 }, on_delete: .Becomes(.Pointer { to_second: false }) }] } else { [] },
+    }
+}
+
+pub fn number(id: ChildId) -> u64 { db.Finite.index(id) + 1 }
+pub fn state(on: bool) -> str { if on { "on" } else { "off" } }
+
+priv fn switched(row: Row, on: bool) -> Row { match row { .Child { of, .. } => .Child { of, on }, other => other } }
+
+priv fn switch(mut t: db.Tx, child: ChildId, on: bool) fails { db.Paused } {
+    t.update("update child set state = '${state(on)}' where id = ${number(child)}", { key, _ => key == .Child { id: child } }, { row => switched(row, on) })?
+    ()
+}
+
+priv fn lock_on(mut t: db.Tx) fails { db.Paused } {
+    t.lock("select id from child where state = 'on' order by id for update", .Update) { _, row => row is .Child { on: true, .. } }?
+}
+
+pub fn run(op: Op, mut t: db.Tx) fails { db.Paused } {
+    match op {
+        .LockOnChildren => lock_on(mut t)?,
+        .LockParent { mode } => match mode {
+            .KeyShare => t.lock("select id from parent where id = 1 for key share", .KeyShare) { key, _ => key == .Parent { id: .P1 } }?,
+            .Share => t.lock("select id from parent where id = 1 for share", .Share) { key, _ => key == .Parent { id: .P1 } }?,
+            .NoKeyUpdate => t.lock("select id from parent where id = 1 for no key update", .NoKeyUpdate) { key, _ => key == .Parent { id: .P1 } }?,
+            .Update => t.lock("select id from parent where id = 1 for update", .Update) { key, _ => key == .Parent { id: .P1 } }?,
+        },
+        .Switch { child, on } => switch(mut t, child, on)?,
+        .SwitchAllOff => { let _ = t.update("update child set state = 'off' where state = 'on'", { _, row => row is .Child { on: true, .. } }, { row => switched(row, false) })? },
+        .Adopt => { let _ = t.update("update child set parent_id = 2 where id = 1", { key, _ => key == .Child { id: .C1 } }, { row => match row { .Child { on, .. } => .Child { of: .P2, on }, other => other } })? },
+        .DropChild { child } => { let _ = t.delete("delete from child where id = ${number(child)}") { key, _ => key == .Child { id: child } }? },
+        .DropParent { id } => { let _ = t.delete("delete from parent where id = ${db.Finite.index(id) + 1}") { key, _ => key == .Parent { id } }? },
+        .AddChild { child, of } => t.insert("insert into child values (${number(child)}, ${db.Finite.index(of) + 1}, 'on')", .Child { id: child }, .Child { of, on: true })?,
+        .AddChildIfAbsent => { let _ = t.insert_if_absent("insert into child values (3, 1, 'on') on conflict do nothing", .Child { id: .C3 }, .Child { of: .P1, on: true })? },
+        .AddParent => t.insert("insert into parent values (2)", .Parent { id: .P2 }, .Parent)?,
+        .Advisory => t.advisory("select pg_advisory_xact_lock(1)", .Parent { id: .P1 })?,
+        .SwitchBoth { backwards } => {
+            switch(mut t, if backwards { .C2 } else { .C1 }, false)?
+            switch(mut t, if backwards { .C1 } else { .C2 }, true)?
+        },
+        .LockThenSwitch => { lock_on(mut t)?; switch(mut t, .C2, true)? },
+        .ShareThenSwitch => {
+            t.lock("select id from child where id = 1 for share", .Share) { key, _ => key == .Child { id: .C1 } }?
+            switch(mut t, .C1, false)?
+        },
+        .ReplaceChild => {
+            t.delete("delete from child where id = 1") { key, _ => key == .Child { id: .C1 } }?
+            t.insert("insert into child values (1, 1, 'off')", .Child { id: .C1 }, .Child { of: .P1, on: false })?
+        },
+        .AddThenDrop => {
+            t.insert("insert into child values (3, 1, 'on')", .Child { id: .C3 }, .Child { of: .P1, on: true })?
+            let _ = t.delete("delete from child where id = 3") { key, _ => key == .Child { id: .C3 } }?
+        },
+        .SwitchInTwoTransactions => {
+            switch(mut t, .C1, false)?
+            t.commit()?
+            switch(mut t, .C2, true)?
+        },
+        .SwitchOffOnceThenAdd => {
+            let switched_off = switch_off_if_on(mut t)?
+            t.commit()?
+            t.require(switched_off.any())?
+            t.insert("insert into child values (3, 1, 'on')", .Child { id: .C3 }, .Child { of: .P1, on: true })?
+        },
+        .GiveUpWhenOff => {
+            let switched_off = switch_off_if_on(mut t)?
+            t.require(switched_off.any())?
+            switch(mut t, .C2, false)?
+        },
+        .DropNote => { let _ = t.delete("delete from note where id = 1") { key, _ => key == .Note }? },
+        .TouchNote => { let _ = t.update("update note set parent_id = parent_id where id = 1", { key, _ => key == .Note }, { row => row })? },
+        .LockNote => t.lock("select id from note where id = 1 for update", .Update) { key, _ => key == .Note }?,
+        .ClearPointer => { let _ = t.update("update pointer set parent_id = null where id = 1", { key, _ => key == .Pointer }, { _ => .Pointer { to_second: false } })? },
+    }
+    t.commit()?
+}
+
+priv fn switch_off_if_on(mut t: db.Tx) -> db.Keys fails { db.Paused } {
+    t.update("update child set state = 'off' where id = 1 and state = 'on'", { key, row => key == .Child { id: .C1 } && row is .Child { on: true, .. } }, { row => switched(row, false) })?
+}

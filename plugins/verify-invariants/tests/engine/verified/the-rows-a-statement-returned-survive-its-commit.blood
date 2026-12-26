@@ -1,0 +1,38 @@
+namespace model
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Key { Invoice, Receipt }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Row { Open, Paid, Issued }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Op { Pay }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Rule { APaidInvoiceHasAReceipt }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Change { DropReceipt }
+
+pub fn contents(key: Key) -> Vec<Option<Row>> {
+    match key { .Invoice => [.Some(.Open)], .Receipt => [.None] }
+}
+
+pub fn references(key: Key, row: Row) -> Vec<db.Reference> { [] }
+
+pub fn holds(rule: Rule, r: db.Rows, resting: bool) -> bool {
+    !resting || r.row(.Invoice) != .Some(.Paid) || r.row(.Receipt) is .Some(_)
+}
+
+pub fn versions() -> Vec<db.Version> {
+    [db.Version { changes: [.DropReceipt], breaks: [.APaidInvoiceHasAReceipt] }]
+}
+
+pub fn run(op: Op, mut t: db.Tx) fails { db.Paused } {
+    let paid = t.update("mark the invoice paid if it is open", { key, row => key == .Invoice && row == .Open }, { _ => .Paid })?
+    t.commit()?
+    t.require(paid.any())?
+    if !t.changed(.DropReceipt) { t.insert("issue the receipt", .Receipt, .Issued)? }
+    t.commit()?
+}

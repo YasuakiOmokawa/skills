@@ -1,0 +1,80 @@
+namespace db
+
+@deriver(db.derive_finite)
+pub trait Finite {
+    fn size() -> u64;
+    fn at(index: u64) -> Self from {};
+    fn index(x: Self) -> u64 from {};
+}
+
+impl Finite for bool {
+    fn size() -> u64 { 2 }
+    fn at(index: u64) -> bool { index == 1 }
+    fn index(x: bool) -> u64 { if x { 1 } else { 0 } }
+}
+
+impl Finite for u8 {
+    fn size() -> u64 { 256 }
+    fn at(index: u64) -> u8 { index.to_u8() }
+    fn index(x: u8) -> u64 { x.to_u64() }
+}
+
+impl Finite for i8 {
+    fn size() -> u64 { 256 }
+    fn at(index: u64) -> i8 { (index.to_i64() - 128).to_i8() }
+    fn index(x: i8) -> u64 { (x.to_i64() + 128).to_u64() }
+}
+
+pub fn all<T: Finite + Copy>() -> Vec<T> { [Finite.at(i) for i in 0..Finite.size<T>()] }
+
+priv fn finite_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    std.meta.check_target_non_linear(s)?
+    let std.meta.DefShape.Enum { variants, .. } = std.meta.def_info(s, s.target).shape else {
+        fail std.meta.Refused { field: "", reason: "db.Finite expects an enum" }
+    }
+    let b = std.meta.builder(s)
+    let tr = s.trait_def
+    let input = std.meta.param(mut b, 0)
+    let total = std.meta.u64_lit(mut b, 0)
+    let ranks: Vec<std.meta.MatchArm> = []
+    let starts: Vec<std.meta.Expr> = []
+    let values: Vec<std.meta.Expr> = []
+    for v in variants {
+        let size = std.meta.u64_lit(mut b, 1)
+        let rank = std.meta.u64_lit(mut b, 0)
+        let inits: Vec<std.meta.FieldInit> = []
+        for i in 0..v.fields.len() {
+            let f = v.fields[v.fields.len() - 1 - i]
+            let ty = f.ty
+            let bound = std.meta.local(mut b, "x_".concat(f.name))
+            rank = quote { $rank + $tr.index($bound) * $size }
+            inits.push(std.meta.FieldInit { name: f.name.clone(), value: quote { $tr.at::<$(ty)>(($input - $total) / $size % $tr.size::<$(ty)>()) } })
+            size = quote { $size * $tr.size::<$(ty)>() }
+        }
+        inits.reverse()
+        ranks.push(std.meta.arm(mut b, std.meta.variant_bind_pat(mut b, s.target, v.name, "x_", v.fields), quote { $total + $rank }))
+        values.push(if v.positional {
+            std.meta.positional_variant(mut b, s.target, v.name, inits)
+        } else {
+            std.meta.push_expr(mut b, .EnumInit { ty: s.target, type_args: [], variant: v.name.clone(), fields: inits })
+        })
+        starts.push(total)
+        total = quote { $total + $size }
+    }
+    let value = values[values.len() - 1]
+    for i in 1..values.len() {
+        let next = starts[values.len() - i]
+        let before = values[values.len() - 1 - i]
+        value = quote { if $input < $next { $before } else { $value } }
+    }
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "size", overflow: .Default, body: total },
+        std.meta.ImplFn { name: "at", overflow: .Default, body: value },
+        std.meta.ImplFn { name: "index", overflow: .Default, body: quote { match $input { ..$ranks } } },
+    ])
+}
+
+@budget(max_steps: 500000)
+pub fn derive_finite(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { finite_plan(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
+}
