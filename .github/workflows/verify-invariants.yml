@@ -1,0 +1,35 @@
+name: verify-invariants
+
+on:
+  pull_request:
+    paths:
+      - 'plugins/verify-invariants/skills/**'
+      - 'plugins/verify-invariants/tests/**'
+      - '.github/workflows/verify-invariants.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    env:
+      BLOOD_VERSION: 0.0.22
+      BLOOD_SHA256: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+      SCRIPTS: plugins/verify-invariants/skills/verify-invariants/scripts
+      ASSETS: plugins/verify-invariants/skills/verify-invariants/assets
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install blood
+        run: |
+          archive="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          curl -sSfLO "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/${archive}"
+          echo "${BLOOD_SHA256}  ${archive}" | sha256sum -c -
+          mkdir -p "$HOME/.blood/bin"
+          tar xzf "${archive}" -C "$HOME/.blood/bin"
+      - name: Check the model template
+        run: bash "$SCRIPTS/check-model.sh" "$ASSETS/model.blood"
+      - name: Check the engine against its regression models
+        run: bash plugins/verify-invariants/tests/check-engine.sh
+      - name: Replay every pair of transactions on Postgres
+        run: bash "$SCRIPTS/check-postgres.sh"
