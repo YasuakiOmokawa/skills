@@ -19,7 +19,7 @@ database() { docker exec -i "$container" psql -U postgres -v ON_ERROR_STOP=1 -qA
 docker run -d --rm --name "$container" -e POSTGRES_PASSWORD=disposable --tmpfs /var/lib/postgresql/data:size=4g "$image" \
   -c autovacuum=off -c fsync=off -c synchronous_commit=off -c max_wal_size=256MB >/dev/null
 cp "$assets"/interleave/* "$assets"/postgres/* "$build/"
-(cd "$build" && blood build --release conform.main -o conform >build.log 2>&1) || { cat "$build/build.log" >&2; exit 2; }
+(cd "$build" && { blood pkg fetch && blood build --release conform.main -o conform; } >build.log 2>&1) || { cat "$build/build.log" >&2; exit 2; }
 "$build/conform" >"$build/schedules"
 for _ in $(seq 100); do docker exec "$container" psql -U postgres -h 127.0.0.1 -c 'select 1' >/dev/null 2>&1 && break; sleep 0.3; done
 

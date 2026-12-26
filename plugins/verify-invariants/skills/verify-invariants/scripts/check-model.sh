@@ -21,5 +21,5 @@ trap 'rm -rf "$build"' EXIT
 cp "$engine"/* "$build/"
 cp "$model" "$build/model.blood"
 cd "$build"
-blood build --release interleave.main -o check >build.log 2>&1 || { cat build.log >&2; exit 2; }
+{ blood pkg fetch && blood build --release interleave.main -o check; } >build.log 2>&1 || { cat build.log >&2; exit 2; }
 ./check "${@:2}"
