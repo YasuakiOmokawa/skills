@@ -1,0 +1,165 @@
+namespace property
+
+priv const SEED: u64 = 1
+priv const SECOND: u64 = 1_000_000_000
+
+pub struct Misused { why: str }
+
+priv enum Answer { Holds, Broken { why: str }, Silent { why: str } }
+
+priv struct Worker { command: std.sys.Command, log: str, child: std.sys.IoChild, said: std.bytes.Bytes, asked: u64, answered: u64, ready: bool, startup: u64 }
+
+priv fn started(command: std.sys.Command, log: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .File { path: log.clone(), append: true }
+    std.sys.spawn_io(command, options)?
+}
+
+priv fn restart(mut w: Worker) needs { std.sys.Process } fails { std.sys.IoError } {
+    let old = std.mem.replace(mut w.child, started(w.command, w.log)?)
+    old.abort()
+    w.said.clear()
+    w.ready = false
+}
+
+priv fn stop(move w: Worker) needs { std.sys.Process } { w.child.abort() }
+
+priv fn next_line(mut said: std.bytes.Bytes) -> Option<str> {
+    let bytes = said.view_of()
+    let end = for i in 0..bytes.len() { if bytes[i] == '\n' { break i } } else { return .None }
+    let line = try { std.text.from_utf8_slice(bytes[0..end])? } catch { std.Malformed { .. } => "" }
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(bytes[end + 1..bytes.len()])
+    said = rest
+    .Some(line)
+}
+
+priv fn heard(line: str, id: u64) -> Option<Answer> fails { Misused } {
+    let reply = try { std.json.Value.parse(line)? } catch { std.json.Bad { .. } => return .None }
+    if reply.get_view("id") is .Some(echoed) { if echoed.as_u64() != .Some(id) { return .None } } else { return .None }
+    let .Some(broken) = reply.get_view("broken") else { fail Misused { why: "the reply has no \"broken\": $line" } }
+    if broken.is_null() { return .Some(.Holds) }
+    let .Some(why) = broken.as_str() else { fail Misused { why: "\"broken\" is null or a string: $line" } }
+    .Some(.Broken { why })
+}
+
+priv fn ask(mut w: Worker, input: str) -> Answer needs { std.sys.Clock } fails { Misused } {
+    w.asked += 1
+    let began = std.sys.Clock.now()
+    let limit: u64 = if w.ready { 10 * SECOND } else if w.startup == 0 { 60 * SECOND } else { 10 * SECOND + 3 * w.startup }
+    let stray = ""
+    try { w.child.write_all(std.bytes.of_str("{\"id\":${w.asked},\"input\":$input}\n"))? } catch { std.sys.IoError { .. } => return .Silent { why: "the command stopped" } }
+    loop {
+        if next_line(mut w.said) is .Some(line) {
+            if heard(line, w.asked)? is .Some(answer) {
+                if w.startup == 0 { w.startup = std.sys.Clock.now() - began + 1 }
+                w.answered += 1
+                w.ready = true
+                return answer
+            }
+            if line.contains("\"id\"") { stray = line }
+            continue
+        }
+        let spent = std.sys.Clock.now() - began
+        let late = spent >= limit
+        let got = if late { 0u64 } else {
+            try { w.child.read_stdout_within(mut w.said, limit - spent)? } catch {
+                std.sys.IoError { kind: .TimedOut, .. } => { late = true; 0u64 },
+                std.sys.IoError { .. } => 0u64,
+            }
+        }
+        if late {
+            if stray != "" { fail Misused { why: "other text is mixed into an answer, so write logs to stderr: $stray" } }
+            return .Silent { why: "no answer within ${limit / SECOND} seconds" }
+        }
+        if got == 0 { return .Silent { why: "the command stopped" } }
+    }
+}
+
+priv fn inputs(form: shape.Shape, count: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for i in 0..count {
+        let t = std.tape.fresh_biased(SEED + i)
+        let input = shape.line(form, mut t)
+        if seen.insert(input.clone()) { out.push(input) }
+    }
+    out.sort_by { (a: str, b: str) -> Ordering => a.len().cmp(b.len()) }
+    out
+}
+
+priv fn repeats(mut w: Worker, held: str, input: str) -> bool needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Misused } {
+    if held != "" {
+        restart(mut w)?
+        if !(ask(mut w, held)? is .Holds) { return false }
+    }
+    restart(mut w)?
+    match ask(mut w, input)? { .Holds => false, .Broken { .. } => true, .Silent { .. } => held != "" }
+}
+
+priv fn search(form: shape.Shape, runs: u64, mut w: Worker) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Misused } {
+    let different: Set<u64> = Set.new()
+    let held = ""
+    let input = ""
+    let why = ""
+    let broken_at = 0u64
+    let hung = false
+    let trouble: Option<Misused> = .None
+    let began = std.sys.Clock.now()
+    let proof = verify.check(name: "property", seed: SEED, trials: runs, shrink_replays: 5000) { mut t =>
+        t.bias_edges = true
+        let drawn = shape.line(form, mut t)
+        if hung || trouble is .Some(_) { true } else {
+            let _ = different.insert(std.hash.fnv1a(std.bytes.of_str(drawn)))
+            let answer = try { ask(mut w, drawn)? } catch { Misused { why: said } => { trouble = .Some(Misused { why: said }); Answer.Holds } }
+            let said = match answer { .Holds => "", .Broken { why: told } | .Silent { why: told } => told.clone() }
+            if answer is .Silent { .. } {
+                if w.answered == 0 { trouble = .Some(Misused { why: "$said before the first answer; each answer is one line, flushed at once" }) }
+                hung = said.starts_with("no answer")
+                try { restart(mut w)? } catch { std.sys.IoError { kind, path } => { trouble = .Some(Misused { why: "$kind $path" }) } }
+            }
+            if answer is .Holds { held = drawn; true } else {
+                if broken_at == 0 { broken_at = w.asked }
+                input = drawn
+                why = said
+                false
+            }
+        }
+    }
+    if trouble is .Some(found) { fail Misused { why: found.why.clone() } }
+    let ms = (std.sys.Clock.now() - began) / 1_000_000
+    match proof {
+        .Sampled { accepted, .. } => { std.sys.Stdio.write_out("holds on $accepted inputs, ${different.len()} different ($ms ms)\n")?; 0 },
+        .Violated { .. } => {
+            if !repeats(mut w, held, input)? {
+                fail Misused { why: "the command answers differently after a restart, so begin each answer from a fresh state; it said \"$why\" to\n$input" }
+            }
+            std.sys.Stdio.write_out("breaks on input $broken_at of $runs: $why\n$input\n")?
+            1
+        },
+        _ => fail Misused { why: "nothing was tried" },
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    try {
+        let args = std.os.args()
+        let form = shape.parse(std.sys.Fs.read_text(args[0])?)?
+        let runs = std.num.parse_u64(args[2])?
+        if args[3] == "inputs" {
+            if args.len() != 4 { fail Misused { why: "inputs takes no command" } }
+            for input in inputs(form, runs) { std.sys.Stdio.write_out("$input\n")? }
+            return 0
+        }
+        let command = std.sys.command(args[3])
+        for i in 4..args.len() { std.sys.arg(mut command, args[i]) }
+        let w = Worker { child: started(command, args[1])?, command, log: args[1].clone(), said: std.bytes.Bytes.new(), asked: 0, answered: 0, ready: false, startup: 0 }
+        defer stop(move w)
+        search(form, runs, mut w)?
+    } catch {
+        shape.Refused { why } => { std.sys.Stdio.eprintln("the shape is refused: $why"); 2 },
+        Misused { why } => { std.sys.Stdio.eprintln("stopped: $why"); 2 },
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("stopped: $kind $path"); 2 },
+        std.Malformed { .. } | std.Overflow { .. } => { std.sys.Stdio.eprintln("the number of inputs is a whole number"); 2 },
+    }
+}
