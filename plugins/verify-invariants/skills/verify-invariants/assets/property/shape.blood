@@ -1,0 +1,142 @@
+namespace shape
+
+pub struct Refused { why: str }
+
+pub enum Shape {
+    Exactly { json: str },
+    Int { least: i64, most: i64 },
+    Pick { from: Vec<str> },
+    Text { most: u64 },
+    OneOf { shapes: Vec<Shape> },
+    List { of: Box<Shape>, most: u64 },
+    Tuple { shapes: Vec<Shape> },
+    Object { keys: Vec<str>, shapes: Vec<Shape> },
+}
+
+priv const LETTERS: [u32; 51] = [
+    97, 48, 32, 65, 122, 57, 45, 95, 46, 44, 47, 92, 34, 39, 96, 60, 62, 38, 37, 36, 35, 63, 61, 43, 64, 58, 59, 40, 91, 123, 124, 42,
+    10, 13, 9, 0, 0xe9, 0xdf, 0x130, 0x301, 0x3042, 0x6f22, 0xff21, 0xff76, 0x1f600, 0x20bb7, 0x200d, 0xfeff, 0xa0, 0x3000, 0x2028,
+]
+
+priv fn refuse(why: str) fails { Refused } { fail Refused { why: why.clone() } }
+
+priv fn items(v: std.json.Value, name: str) -> Vec<std.json.Value> fails { Refused } {
+    let out: Vec<std.json.Value> = []
+    if !v.is_array() || v.len() == 0 { refuse("$name takes a list with at least one item, found ${v.encode()}")? }
+    for i in 0..v.len() { if v.at_view(i) is .Some(item) { out.push(item.to_owned()) } }
+    out
+}
+
+priv fn whole(v: std.json.Value, name: str) -> i64 fails { Refused } {
+    let .Some(n) = v.as_i64() else { fail Refused { why: "$name takes whole numbers, found ${v.encode()}" } }
+    n
+}
+
+priv fn count(v: std.json.Value, name: str) -> u64 fails { Refused } {
+    let n = whole(v, name)?
+    if n < 0 || n > 1_000_000 { refuse("$name takes a number from 0 to 1000000, found ${v.encode()}")? }
+    n.to_u64()
+}
+
+priv fn read(v: std.json.Value) -> Shape fails { Refused } {
+    if v.is_array() && v.len() > 0 {
+        let shapes: Vec<Shape> = []
+        for item in items(v, "a list")? { shapes.push(read(item)?) }
+        return .Tuple { shapes }
+    }
+    let .Object { keys, values } = v else { return .Exactly { json: v.encode() } }
+    let special = 0u64
+    for i in 0..keys.len() { if keys.get(i).starts_with("$$") { special += 1 } }
+    if special == 0 {
+        let names: Vec<str> = []
+        let shapes: Vec<Shape> = []
+        for i in 0..keys.len() { names.push(keys.get(i).clone()); shapes.push(read(values.get(i))?) }
+        return .Object { keys: names, shapes }
+    }
+    if v.get_view("$$list") is .Some(of) {
+        let .Some(most) = v.get_view("$$max") else { fail Refused { why: "$$list needs $$max" } }
+        if keys.len() != 2 { refuse("only $$max may stand beside $$list, found ${v.encode()}")? }
+        return .List { of: Box.new(read(of)?), most: count(most, "$$max")? }
+    }
+    if keys.len() != 1 { refuse("a $$ key stands alone, found ${v.encode()}")? }
+    let given = values.get(0)
+    match keys.get(0) {
+        "$$int" => {
+            let ends = items(given, "$$int")?
+            if ends.len() != 2 { refuse("$$int takes [least, most], found ${given.encode()}")? }
+            let least = whole(ends[0], "$$int")?
+            let most = whole(ends[1], "$$int")?
+            if least > most { refuse("$$int takes [least, most], found ${given.encode()}")? }
+            .Int { least, most }
+        },
+        "$$pick" => { let from: Vec<str> = []; for item in items(given, "$$pick")? { from.push(item.encode()) }; .Pick { from } },
+        "$$one_of" => { let shapes: Vec<Shape> = []; for item in items(given, "$$one_of")? { shapes.push(read(item)?) }; .OneOf { shapes } },
+        "$$text" => .Text { most: count(given, "$$text")? },
+        _ => fail Refused { why: "unknown ${keys.get(0)}; use $$int, $$pick, $$one_of, $$list with $$max, or $$text" },
+    }
+}
+
+priv fn varies(shape: Shape) -> bool {
+    match shape {
+        .Exactly { .. } => false,
+        .Int { .. } | .Pick { .. } | .Text { .. } | .OneOf { .. } | .List { .. } => true,
+        .Tuple { shapes } | .Object { shapes, .. } => { for i in 0..shapes.len() { if varies(shapes[i]) { return true } }; false },
+    }
+}
+
+pub fn parse(text: str) -> Shape fails { Refused } {
+    let v = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => fail Refused { why: "it is not JSON" } }
+    let shape = read(v)?
+    if !varies(shape) { refuse("nothing in it is generated; use $$int, $$pick, $$one_of, $$list with $$max, or $$text")? }
+    shape
+}
+
+priv fn letter(mut t: std.Tape) -> u32 {
+    let n = t.pick(LETTERS.len() + 3)
+    if n < LETTERS.len() { return LETTERS[n] }
+    let any = t.uint_span(1, 0x10ffff).to_u32()
+    if any >= 0xd800 && any <= 0xdfff { 0xfffd } else { any }
+}
+
+priv fn draw(shape: Shape, mut t: std.Tape) -> str {
+    match shape {
+        .Exactly { json } => json.clone(),
+        .Int { least, most } => "${t.int_span(least, most)}",
+        .Pick { from } => from[t.pick(from.len())].clone(),
+        .OneOf { shapes } => draw(shapes[t.pick(shapes.len())], mut t),
+        .Text { most } => {
+            let drawn = ""
+            let slot = t.at
+            for _ in 0..t.pick(most + 1) {
+                let start = t.at
+                std.text.push_scalar(mut drawn, letter(mut t))
+                t.mark(slot, start)
+            }
+            std.json.encode<str>(drawn)
+        },
+        .List { of, most } => {
+            let drawn: Vec<str> = []
+            let slot = t.at
+            for _ in 0..t.pick(most + 1) {
+                let start = t.at
+                drawn.push(draw(of.view(), mut t))
+                t.mark(slot, start)
+            }
+            "[${std.text.join(drawn, ",")}]"
+        },
+        .Tuple { shapes } => {
+            let parts: Vec<str> = []
+            for i in 0..shapes.len() { parts.push(draw(shapes[i], mut t)) }
+            "[${std.text.join(parts, ",")}]"
+        },
+        .Object { keys, shapes } => {
+            let parts: Vec<str> = []
+            for i in 0..keys.len() { parts.push("${std.json.encode<str>(keys[i])}:${draw(shapes[i], mut t)}") }
+            "{${std.text.join(parts, ",")}}"
+        },
+    }
+}
+
+pub fn line(shape: Shape, mut t: std.Tape) -> str {
+    draw(shape, mut t).replace("\u{2028}", "\\u2028").replace("\u{2029}", "\\u2029")
+}

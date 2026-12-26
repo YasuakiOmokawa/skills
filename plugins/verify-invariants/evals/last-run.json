@@ -2,15 +2,25 @@
   "cases": {
     "01-property-finds-lost-remainder": {
       "passed": 15,
-      "startedAt": "2026-12-26T02:19:08.259Z",
+      "startedAt": "2026-12-26T05:34:13.132Z",
       "total": 15
     },
     "02-neg-add-example-test": {
       "passed": 6,
-      "startedAt": "2026-12-26T02:19:08.259Z",
+      "startedAt": "2026-12-26T05:34:13.132Z",
       "total": 6
+    },
+    "03-ruby-operation-sequence": {
+      "passed": 12,
+      "startedAt": "2026-12-26T05:34:13.132Z",
+      "total": 12
+    },
+    "04-checker-inside-a-dependency": {
+      "passed": 15,
+      "startedAt": "2026-12-26T05:34:13.132Z",
+      "total": 15
     }
   },
-  "shipped_sha256": "dec21f7d642933d336ecf39e76f6538894b710dd45200f258702a546facca777",
+  "shipped_sha256": "070a248fe7fed310cbd5d2ded3219d1bcd00168ab291c49ef9e8711b4ff3c461",
   "waived": null
 }

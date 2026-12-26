@@ -5,6 +5,19 @@ All notable changes to omokawa-skills will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v26.1.0 - 2026-12-26
+
+### Changed
+
+- **`verify-invariants` 2.1.0:** 性質テストの入力の生成と反例の縮小を、対象リポジトリに既にある道具に任せる。知っているライブラリの名前で探して終わらず、宣言済みの依存が公開する module、言語の標準ライブラリ、テストランナーまで確かめる。実案件の TypeScript では、依存が公開する道具に気づいた試行が 3 体中 0 から 3 に、Go では標準の `testing.F` を使った試行が 3 体中 0 から 3 になった。型検査か lint が拒む道具は使わず、要る設定の変更を候補として報告する。
+- **実装の複製:** 守りを外すための複製を「一時的な git worktree」から「未 commit の差分も入れた写し」に直した。worktree には未 commit の差分が入らない。
+
+### Added
+
+- **`scripts/check-property.sh`:** どの道具も使えないときに、入力の生成と縮小を受け持つ実行器。条件を確かめる関数は実装と同じ言語で書き、実行器は別のプロセスの本物の実装を 1 行ずつの JSON で呼ぶので、言語を問わない。リポジトリには関数と入力の一覧だけを残し、生成と縮小のコードは残さない。リポジトリの CI に Blood は要らない。書き方は `references/writing-properties.md`、理由と測定値は `docs/adr/0008-property-tests-use-what-the-repository-has.md` に書いた。`blood` が無ければ、これまでどおり seed を固定した生成器を書く。
+- **`tests/check-property.sh`:** 実行器の回帰テスト。CI でも流す。
+- **eval:** Ruby の case (`03-ruby-operation-sequence`) と、道具が依存の中にある case (`04-checker-inside-a-dependency`) を足した。4 case を両 arm で 3 run ずつ回し、with は全 case 1.00、without は順に 0.75、1.00 (負例)、0.67、0.50 だった。suite の sandbox では Blood も Go も動かないので、実行器と Go は suite では測っていない。
+
 ## v26.0.0 - 2026-12-26
 
 ### Changed

@@ -31,5 +31,7 @@ jobs:
         run: bash "$SCRIPTS/check-model.sh" "$ASSETS/model.blood"
       - name: Check the engine against its regression models
         run: bash plugins/verify-invariants/tests/check-engine.sh
+      - name: Check the property runner
+        run: bash plugins/verify-invariants/tests/check-property.sh
       - name: Replay every pair of transactions on Postgres
         run: bash "$SCRIPTS/check-postgres.sh"
