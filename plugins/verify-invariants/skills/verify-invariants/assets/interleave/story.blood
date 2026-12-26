@@ -1,0 +1,65 @@
+namespace interleave
+
+pub fn plain(text: str) -> str {
+    let out = ""
+    let word: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == '.' && word < i && text.byte(word) >= 'A' && text.byte(word) <= 'Z' { word = i + 1; continue }
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+        if !letter { out.push(text[word..i + 1]); word = i + 1 }
+    }
+    out.push(text[word..text.len()])
+    out
+}
+
+priv fn changes(before: db.Rows, after: db.Rows) -> str {
+    let changed: Vec<str> = []
+    for key in db.all<model.Key>() {
+        if before.row(key) != after.row(key) { changed.push("${key} is ${if after.row(key) is .Some(row) { "${row}" } else { "gone" }}") }
+    }
+    plain(std.text.join(changed, ", "))
+}
+
+priv fn Interleaving.tell(m: Interleaving, root: World, moves: Vec<Move>) -> Option<str> {
+    let names: [u64; 3] = [0, 0, 0]
+    let started: u64 = 0
+    let w = root
+    let out = "      start: ${changes(db.Rows.none(), root.rows)}\n"
+    for a in moves {
+        let .Some(l) = m.go(w, a) else { return .None }
+        let name = match a { .Step { session, .. } | .AbortDeadlocked { session } | .Crash { session } => names[session.to_u64()], _ => started + 1 }
+        started = std.num.max(started, name)
+        let op: Option<model.Op> = match a { .Start { op } | .Visit { op } => .Some(op), .Step { session, .. } | .AbortDeadlocked { session } | .Crash { session } => w.sessions[session.to_u64()].op }
+        let changed = changes(w.rows, l.world.rows)
+        out.push("      T${name} ${plain(if op is .Some(o) { "${o}" } else { "" })}: ${std.text.join(l.told, "; ")}")
+        if a is .Step { backwards: true, .. } { out.push(" (rows in reverse order)") }
+        out.push(match l.outcome { .Pauses => " ... pauses after its snapshot", .PausesBetweenRows => " ... pauses between two rows", .Waits => " ... waits for a lock", .RolledBack => " ... rolls back", .Violates => " ... violates a constraint", _ => "" })
+        out.push(if changed == "" { "\n" } else { " => ${changed}\n" })
+        let from = l.session
+        w = m.sorted(l.world, mut l.session)
+        if from < m.halfway {
+            while from < l.session { names[from] = names[from + 1]; from += 1 }
+            while from > l.session { names[from] = names[from - 1]; from -= 1 }
+            names[from] = name
+        }
+    }
+    if m.seeking_deadlock {
+        let stuck = m.deadlocked(w)
+        if stuck == NOBODY { return .None }
+        for i in 0..m.halfway { if stuck[i] { if m.awaited(w, i) is .Some(statement) { out.push("      T${names[i]} waits for another at: ${statement.replace(" (resumes)", "")}\n") } } }
+        return .Some(out)
+    }
+    if w.left_open { return .Some("${out}      ${LEFT_OPEN}\n") }
+    for rule in db.all<model.Rule>() { if m.watched & bit_of(rule) != 0 && !m.keeps(w, rule) { return .Some("${out}      ${plain("${rule}")} is broken\n") } }
+    .None
+}
+
+pub fn kind(op: model.Op) -> str { std.text.split(plain("${op}"), " ")[0].clone() }
+
+pub fn Interleaving.story(m: Interleaving, moves: Vec<Move>) -> str {
+    let roots: Vec<World> = []
+    verify.Model.init(m, mut roots)
+    for root in roots { if (Interleaving { telling: true, ..m }).tell(root, moves) is .Some(told) { return told } }
+    ""
+}

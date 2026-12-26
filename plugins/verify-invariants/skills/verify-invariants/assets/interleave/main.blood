@@ -1,0 +1,183 @@
+namespace interleave
+
+const DEEPEST: u64 = 3
+const ENOUGH: u64 = 2
+
+priv enum Verdict {
+    Holds { halfway: u64, states: u64 },
+    Breaks { halfway: u64, steps: u64, story: str },
+    Undecided { halfway: u64, states: u64 },
+}
+
+priv struct Finding { rule: model.Rule, verdict: Verdict }
+
+priv enum Deadlock {
+    NotSought,
+    Never { halfway: u64, states: u64 },
+    Undecided { halfway: u64 },
+    Possible { halfway: u64, steps: u64, between: str, story: str },
+}
+
+priv struct Judgement { findings: Vec<Finding>, deadlock: Deadlock, left_open: Option<str> = .None }
+
+priv fn note(mut notes: Vec<str>, one: str) { if !notes.contains(one) { notes.push(one.clone()) } }
+priv fn name_of(rule: model.Rule) -> str { plain("${rule}") }
+
+priv fn watching(rules: Vec<model.Rule>) -> u32 {
+    let watched: u32 = 0
+    for rule in rules { watched |= bit_of(rule) }
+    watched
+}
+
+priv fn hopeless(proved: Vec<u64>, most: u64) -> bool {
+    let last = proved[proved.len() - 1]
+    last * last / proved[proved.len() - 2] > most * 4
+}
+
+priv fn Interleaving.waiting(m: Interleaving, w: World) -> str {
+    let kinds: Vec<str> = []
+    let stuck = m.deadlocked(w)
+    for i in 0..m.halfway { if stuck[i] { if w.sessions[i].op is .Some(op) { kinds.push(kind(op)) } } }
+    kinds.sort()
+    std.text.join(kinds, " + ")
+}
+
+priv fn Interleaving.deadlock(m: Interleaving, space: verify.Space<World, Move, verify.Exact<Interleaving, World>>) -> Deadlock {
+    let groups: Vec<str> = []
+    let first: Option<u64> = .None
+    for i in 0..space.states_len() {
+        if space.get_cloned(i) is .Some(w) {
+            if m.deadlocked(w) != NOBODY {
+                note(mut groups, m.waiting(w))
+                first = .Some(first ?? i)
+            }
+        }
+    }
+    let .Some(at) = first else { return .Never { halfway: m.halfway, states: space.states_len() } }
+    let moves = space.trace(std.arena.Ordinal.of<verify.StateId>(at))
+    .Possible { halfway: m.halfway, steps: moves.len(), between: std.text.join(groups, ", "), story: (Interleaving { seeking_deadlock: true, ..m }).story(moves) }
+}
+
+priv fn judge(changes: u32, crashes: bool, rules: Vec<model.Rule>, seek_deadlock: bool, most: u64) -> Judgement {
+    let open = rules.clone()
+    let judged = Judgement { findings: [], deadlock: .NotSought }
+    let proved: Vec<u64> = []
+    for halfway in 0..DEEPEST + 1 {
+        let seeking = seek_deadlock && !(judged.deadlock is .Possible { .. })
+        if open.len() == 0 && !seeking { break }
+        if halfway > ENOUGH && hopeless(proved, most) { break }
+        let m = Interleaving { halfway, changes, crashes, watched: watching(open) }
+        let found = m.explore(most)
+        while found.verdict is .Violated { id, witness: .Trace { steps, .. }, .. } {
+            if id.op == LEFT_OPEN { judged.left_open = .Some(m.story(steps)); return judged }
+            let at = open.find_index({ rule => failure(rule).op == id.op }) ?? 0
+            judged.findings.push(Finding { rule: open[at], verdict: .Breaks { halfway, steps: steps.len(), story: m.story(steps) } })
+            let _ = open.remove(at) ?? open[at]
+            m.watched = watching(open)
+            found = m.explore(most)
+        }
+        let complete = found.verdict is .Proved { .. }
+        if seeking && halfway > 1 {
+            let deadlock = m.deadlock(found.space)
+            if complete || deadlock is .Possible { .. } { judged.deadlock = deadlock } else if halfway <= ENOUGH { judged.deadlock = .Undecided { halfway } }
+        }
+        if !complete {
+            if halfway > ENOUGH { break }
+            for rule in open { judged.findings.push(Finding { rule, verdict: .Undecided { halfway, states: found.space.states_len() } }) }
+            return judged
+        }
+        proved.push(found.space.states_len())
+    }
+    for rule in open { judged.findings.push(Finding { rule, verdict: .Holds { halfway: proved.len() - 1, states: proved[proved.len() - 1] } }) }
+    judged
+}
+
+priv fn rehearse(changes: u32, most: u64) -> Vec<str> {
+    let m = Interleaving { halfway: 0, changes, watched: 0 }
+    let space = m.explore(most).space
+    let ops = db.all<model.Op>()
+    let ends = verify.ReachTracker.new()
+    let doubts: Vec<str> = []
+    for op in ops { ends.expect(.Sometimes, kind(op)) }
+    for i in 0..space.states_len() {
+        if space.get_cloned(i) is .Some(w) {
+            for op in ops {
+                let whole = m.alone(w.rows, op, .Whole)
+                let _ = ends.sometimes(kind(op), whole.outcome == .Done)
+                if whole != m.alone(w.rows, op, .Snapshot) { note(mut doubts, "${kind(op)} ends differently when it is stopped and resumed") }
+            }
+        }
+    }
+    for op in ops { if ends.site(kind(op)) is .Some(site) { if site.true_hits == 0 { note(mut doubts, "${kind(op)} never reaches its end when it runs alone") } } }
+    doubts
+}
+
+priv fn Judgement.print(j: Judgement) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if j.left_open is .Some(story) { std.sys.Stdio.write_out("  stopped: ${LEFT_OPEN}\n${story}")? }
+    for f in j.findings {
+        std.sys.Stdio.write_out(match f.verdict {
+            .Holds { halfway, states } => "  ${name_of(f.rule)} holds with up to ${halfway} halfway (${states} states)\n",
+            .Breaks { halfway, steps, story } => "  ${name_of(f.rule)} breaks with ${halfway} halfway, in ${steps} steps\n${story}",
+            .Undecided { halfway, states } => "  ${name_of(f.rule)} is undecided with ${halfway} halfway: stopped after ${states} states\n",
+        })?
+    }
+    std.sys.Stdio.write_out(match j.deadlock {
+        .NotSought => "",
+        .Never { halfway, states } => "  no deadlock with up to ${halfway} halfway (${states} states)\n",
+        .Undecided { halfway } => "  deadlock is undecided with ${halfway} halfway\n",
+        .Possible { halfway, steps, between, story } => "  deadlock is possible with ${halfway} halfway, in ${steps} steps, between ${between}\n${story}",
+    })?
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    if db.Finite.size<model.Key>() > db.MOST_KEYS { std.sys.Stdio.eprintln("the model has ${db.Finite.size<model.Key>()} rows, more than ${db.MOST_KEYS}"); return 2 }
+    if starts().len() == 0 { std.sys.Stdio.eprintln("no starting table keeps every rule and reference"); return 2 }
+    let args = std.os.args()
+    let most = if args.len() > 0 { std.num.parse_u64(args[0]) ?? 3000000 } else { 3000000 }
+    let versions: Vec<db.Version> = [db.Version { changes: [], breaks: [] }]
+    versions.append_move(model.versions())
+    let doubts: Vec<str> = []
+    let kept: Vec<(str, model.Rule)> = []
+    let seen_broken: Vec<model.Rule> = []
+    let seen_broken_by_order: Vec<model.Rule> = []
+    let tried: u32 = 0
+    let notes: Vec<str> = []
+    std.sys.Stdio.write_out("${db.Finite.size<model.Op>()} operations on ${db.Finite.size<model.Key>()} rows, from ${starts().len()} starting tables\n")?
+    std.sys.Stdio.write_out("N halfway: N operations stop anywhere inside while any number of others run whole in the gaps\n\n")?
+    for version in versions {
+        let changes = db.set_of(version.changes)
+        let name = if version.changes.len() == 0 { "as written" } else { std.text.join([plain("${change}") for change in version.changes], " + ") }
+        if version.crashes { name.push(", when any operation may die halfway") }
+        let must_hold = version.breaks.len() == 0
+        let judged = judge(changes, version.crashes, if must_hold { db.all<model.Rule>() } else { version.breaks.clone() }, must_hold, most)
+        tried |= changes
+        std.sys.Stdio.write_out("${name}\n")?
+        judged.print()?
+        if judged.deadlock is .Possible { .. } { notes.push("${name} can deadlock, and Postgres aborts one of the operations") }
+        for f in judged.findings {
+            match f.verdict {
+                .Holds { .. } => { if must_hold { kept.push((name.clone(), f.rule)) } else { doubts.push("${name} was expected to break ${name_of(f.rule)}, and does not") } },
+                .Breaks { halfway, .. } => {
+                    if must_hold { doubts.push("${name} breaks ${name_of(f.rule)}") }
+                    seen_broken.push(f.rule)
+                    if halfway > 0 { seen_broken_by_order.push(f.rule) }
+                },
+                .Undecided { .. } => doubts.push("${name} leaves ${name_of(f.rule)} undecided"),
+            }
+        }
+        if judged.left_open is .Some(_) { doubts.push("${name}: ${LEFT_OPEN}") }
+        for doubt in rehearse(changes, most) { doubts.push("${name}: ${doubt}") }
+    }
+    for (name, rule) in kept {
+        if !seen_broken.contains(rule) {
+            doubts.push("${name} keeps ${name_of(rule)}, but no version was seen breaking it")
+        } else if !seen_broken_by_order.contains(rule) {
+            note(mut notes, "${name_of(rule)} was only seen breaking with 0 halfway, so its red says nothing about the order of operations")
+        }
+    }
+    for change in db.all<model.Change>() { if tried & db.set_of([change]) == 0 { doubts.push("${plain("${change}")} is in no version") } }
+    std.sys.Stdio.write_out(if doubts.len() == 0 { "\nverified\n" } else { "\nnot verified\n" })?
+    for doubt in doubts { std.sys.Stdio.write_out("  ${doubt}\n")? }
+    for one in notes { std.sys.Stdio.write_out("note: ${one}\n")? }
+    if doubts.len() == 0 { 0 } else { 1 }
+}

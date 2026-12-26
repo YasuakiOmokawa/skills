@@ -1,0 +1,64 @@
+namespace model
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum User { Ann, Bob, Cy }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Key { Team, Membership { user: User } }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Row { Team, Member, Admin }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Op { Promote { target: User }, Leave { who: User } }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Rule { AnAdminRemains }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Change { DropTeamLock, DropRecount, LockAdminRows }
+
+pub fn contents(key: Key) -> Vec<Option<Row>> {
+    match key { .Team => [.Some(.Team)], .Membership { .. } => [.None, .Some(.Member), .Some(.Admin)] }
+}
+
+pub fn references(key: Key, row: Row) -> Vec<db.Reference> {
+    match key { .Team => [], .Membership { .. } => [db.Reference { to: .Team, on_delete: .Cascade }] }
+}
+
+pub fn holds(rule: Rule, r: db.Rows, resting: bool) -> bool {
+    match rule { .AnAdminRemains => has_admin(r) }
+}
+
+pub fn versions() -> Vec<db.Version> {
+    [
+        db.Version { changes: [.DropTeamLock], breaks: [.AnAdminRemains] },
+        db.Version { changes: [.DropRecount], breaks: [.AnAdminRemains] },
+        db.Version { changes: [.DropTeamLock, .LockAdminRows], breaks: [.AnAdminRemains] },
+    ]
+}
+
+pub fn run(op: Op, mut t: db.Tx) fails { db.Paused } {
+    match op {
+        .Promote { target } => {
+            t.check("team.ts:12 someone is an admin and the target is a member") { r => has_admin(r) && r.row(.Membership { user: target }) == .Some(.Member) }?
+            lock_team(mut t)?
+            t.update("team.ts:15 make the target an admin", { key, _ => key == .Membership { user: target } }, { _ => .Admin })?
+            t.commit()?
+        },
+        .Leave { who } => {
+            t.check("team.ts:22 the user is in the team") { r => r.row(.Membership { user: who }) is .Some(_) }?
+            lock_team(mut t)?
+            t.delete("team.ts:25 remove the membership") { key, _ => key == .Membership { user: who } }?
+            if !t.changed(.DropRecount) { t.check("team.ts:26 an admin remains") { r => has_admin(r) }? }
+            t.commit()?
+        },
+    }
+}
+
+priv fn lock_team(mut t: db.Tx) fails { db.Paused } {
+    if !t.changed(.DropTeamLock) { t.lock("team.ts:5 lock the team", .NoKeyUpdate) { key, _ => key == .Team }? }
+    if t.changed(.LockAdminRows) { t.lock("lock the admin rows", .Update) { _, row => row == .Admin }? }
+}
+
+priv fn has_admin(r: db.Rows) -> bool { r.find({ _, row => row == .Admin }).any() }

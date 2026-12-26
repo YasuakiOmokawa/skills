@@ -1,0 +1,196 @@
+namespace interleave
+
+pub const LEFT_OPEN: str = "an operation ends without committing its transaction"
+pub const NOBODY: [bool; 3] = [false, false, false]
+priv const EVERYONE: [bool; 3] = [true, true, true]
+
+@derive(Copy, Eq, Hash)
+pub struct World {
+    pub rows: db.Rows,
+    pub rule_broken: Option<model.Rule>,
+    pub left_open: bool,
+    pub sessions: [db.Session; 3],
+}
+
+@derive(Copy, Eq)
+pub enum Move { Start { op: model.Op }, Visit { op: model.Op }, Step { session: u8, backwards: bool }, AbortDeadlocked { session: u8 }, Crash { session: u8 } }
+
+@derive(Copy)
+pub struct Interleaving {
+    pub halfway: u64,
+    pub changes: u32,
+    pub watched: u32,
+    pub seeking_deadlock: bool = false,
+    pub crashes: bool = false,
+    pub telling: bool = false,
+}
+
+pub struct Landing { pub world: World, pub outcome: db.Outcome, pub told: Vec<str>, pub session: u64 }
+
+pub fn bit_of(rule: model.Rule) -> u32 { 1u32 << db.Finite.index(rule).to_u32() }
+
+priv fn Interleaving.nobody(m: Interleaving, pace: db.Pace) -> db.Around {
+    db.Around { held: [0, 0, 0, 0], advisory: 0, written: 0, changes: m.changes, watched: m.watched, pace, telling: m.telling }
+}
+
+priv fn Interleaving.around(m: Interleaving, w: World, among: [bool; 3], me: u64, pace: db.Pace) -> db.Around {
+    let a = m.nobody(pace)
+    for other in 0..m.halfway {
+        if other != me && among[other] {
+            for s in 0..4 { a.held[s] |= w.sessions[other].held[s] }
+            a.advisory |= w.sessions[other].advisory
+            a.written |= w.sessions[other].written
+        }
+    }
+    a
+}
+
+priv fn Interleaving.land(m: Interleaving, w: World, me: u64, move step: db.Step) -> Landing {
+    let n = w
+    for other in 0..m.halfway { n.sessions[other].forget(step.removed) }
+    if me < m.halfway { n.sessions[me] = step.me }
+    n.rows = step.rows
+    n.rule_broken = step.rule_broken
+    n.left_open = step.ends_inside_transaction
+    Landing { world: n, outcome: step.outcome, told: step.told, session: me }
+}
+
+priv fn vanish(w: World, session: u64, why: str) -> Landing {
+    let n = w
+    n.sessions[session] = db.Session.of(.None)
+    Landing { world: n, outcome: .RolledBack, told: [why.clone()], session }
+}
+
+pub fn Interleaving.go(m: Interleaving, w: World, a: Move) -> Option<Landing> {
+    match a {
+        .Start { op } => {
+            let n = w
+            n.sessions[0] = db.Session.of(.Some(op))
+            let .Some(step) = db.step(n.sessions[0], w.rows, m.around(n, EVERYONE, 0, .Snapshot)) else { return .None }
+            .Some(m.land(n, 0, step))
+        },
+        .Visit { op } => {
+            let .Some(step) = db.step(db.Session.of(.Some(op)), w.rows, m.around(w, EVERYONE, m.halfway, .Whole)) else { return .None }
+            if step.rows == w.rows && step.rule_broken is .None && !step.removed.any() && !step.ends_inside_transaction { return .None }
+            .Some(m.land(w, m.halfway, step))
+        },
+        .Step { session, backwards } => {
+            let me = session.to_u64()
+            let .Some(step) = db.step(w.sessions[me], w.rows, db.Around { backwards, ..m.around(w, EVERYONE, me, .Snapshot) }) else { return .None }
+            .Some(m.land(w, me, step))
+        },
+        .AbortDeadlocked { session } => .Some(vanish(w, session.to_u64(), "aborted by the deadlock detector")),
+        .Crash { session } => .Some(vanish(w, session.to_u64(), "the process dies")),
+    }
+}
+
+@derive(Copy, Eq)
+pub struct Ending { pub rows: db.Rows, pub outcome: db.Outcome, pub rule_broken: Option<model.Rule>, pub inside_transaction: bool }
+
+pub fn Interleaving.alone(m: Interleaving, rows: db.Rows, op: model.Op, pace: db.Pace) -> Ending {
+    let me = db.Session.of(.Some(op))
+    let now = rows
+    let rule_broken: Option<model.Rule> = .None
+    loop {
+        let .Some(step) = db.step(me, now, m.nobody(pace)) else { return Ending { rows: now, outcome: .Waits, rule_broken, inside_transaction: true } }
+        me = step.me
+        now = step.rows
+        if step.rule_broken is .Some(_) { rule_broken = step.rule_broken }
+        if me.op is .None { return Ending { rows: now, outcome: step.outcome, rule_broken, inside_transaction: step.ends_inside_transaction } }
+    }
+}
+
+pub fn Interleaving.awaited(m: Interleaving, w: World, i: u64) -> Option<str> { db.awaited(w.sessions[i], w.rows, m.around(w, EVERYONE, i, .Snapshot)) }
+
+pub fn Interleaving.sorted(m: Interleaving, w: World, mut moved: u64) -> World {
+    let n = w
+    if moved >= m.halfway { return n }
+    while moved > 0 && n.sessions[moved] < n.sessions[moved - 1] { swap(mut n, moved); moved -= 1 }
+    while moved + 1 < m.halfway && n.sessions[moved + 1] < n.sessions[moved] { swap(mut n, moved + 1); moved += 1 }
+    n
+}
+
+priv fn swap(mut w: World, i: u64) {
+    let above = w.sessions[i]
+    w.sessions[i] = w.sessions[i - 1]
+    w.sessions[i - 1] = above
+}
+
+priv fn Interleaving.running(m: Interleaving, w: World) -> u64 {
+    let n: u64 = 0
+    for i in 0..m.halfway { if w.sessions[i].op is .Some(_) { n += 1 } }
+    n
+}
+
+pub fn Interleaving.deadlocked(m: Interleaving, w: World) -> [bool; 3] {
+    let stuck = NOBODY
+    if m.running(w) < 2 { return stuck }
+    for i in 0..m.halfway { stuck[i] = w.sessions[i].op is .Some(_) }
+    let settled = false
+    while !settled {
+        settled = true
+        for i in 0..m.halfway {
+            if stuck[i] {
+                let around = m.around(w, stuck, i, .Snapshot)
+                if db.step(w.sessions[i], w.rows, around) is .Some(_) || db.step(w.sessions[i], w.rows, db.Around { backwards: true, ..around }) is .Some(_) { stuck[i] = false; settled = false }
+            }
+        }
+    }
+    stuck
+}
+
+pub fn Interleaving.keeps(m: Interleaving, w: World, rule: model.Rule) -> bool {
+    w.rule_broken != .Some(rule) && model.holds(rule, w.rows, m.running(w) == 0)
+}
+
+pub fn starts() -> Vec<db.Rows> {
+    let found: Vec<db.Rows> = [db.Rows.none()]
+    for key in db.all<model.Key>() {
+        let wider: Vec<db.Rows> = []
+        for rows in found {
+            for content in model.contents(key) {
+                let r = rows
+                if content is .Some(row) { r.put(key, row) }
+                wider.push(r)
+            }
+        }
+        found = wider
+    }
+    let rules = db.all<model.Rule>()
+    found.filter { r => r.dangling(false) is .None && rules.all({ rule => model.holds(rule, r, true) }) }
+}
+
+impl verify.Model<World, Move> for Interleaving {
+    fn init(m: Self, mut out: Vec<World>) {
+        let idle = db.Session.of(.None)
+        for rows in starts() { out.push(World { rows, rule_broken: .None, left_open: false, sessions: [idle, idle, idle] }) }
+    }
+    fn actions(m: Self, w: World, mut out: Vec<Move>) {
+        let room = m.running(w) < m.halfway
+        for i in 0..db.Finite.size<model.Op>() {
+            out.push(.Visit { op: db.Finite.at(i) })
+            if room { out.push(.Start { op: db.Finite.at(i) }) }
+        }
+        for i in 0..m.halfway { if w.sessions[i].op is .Some(_) { out.push(.Step { session: i.to_u8(), backwards: false }); if w.sessions[i].started { out.push(.Step { session: i.to_u8(), backwards: true }) } } }
+        let stuck = m.deadlocked(w)
+        for i in 0..m.halfway { if stuck[i] { out.push(.AbortDeadlocked { session: i.to_u8() }) } }
+        if m.crashes { for i in 0..m.halfway { if w.sessions[i].op is .Some(_) { out.push(.Crash { session: i.to_u8() }) } } }
+    }
+    fn step(m: Self, w: World, a: Move) -> Option<World> {
+        let .Some(l) = m.go(w, a) else { return .None }
+        .Some(m.sorted(l.world, mut l.session))
+    }
+    fn check(m: Self, w: World, mut broken: Vec<verify.FailureId>) {
+        if w.left_open { broken.push(verify.FailureId.invariant(LEFT_OPEN, .Custom("broken"))) }
+        for i in 0..db.Finite.size<model.Rule>() {
+            let rule: model.Rule = db.Finite.at(i)
+            if m.watched & bit_of(rule) != 0 && !m.keeps(w, rule) { broken.push(failure(rule)) }
+        }
+    }
+}
+
+pub fn failure(rule: model.Rule) -> verify.FailureId { verify.FailureId.invariant("${rule}", .Custom("broken")) }
+
+pub fn Interleaving.explore(m: Interleaving, most: u64) -> verify.Explored<World, Move, verify.Exact<Interleaving, World>> {
+    verify.spec<Interleaving, World, Move>(m).try_explore(.{ name: "model", max_states: .Some(most) })
+}
