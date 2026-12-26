@@ -2,15 +2,15 @@
   "cases": {
     "01-property-finds-lost-remainder": {
       "passed": 15,
-      "startedAt": "2026-12-26T02:12:53.487Z",
+      "startedAt": "2026-12-26T02:19:08.259Z",
       "total": 15
     },
     "02-neg-add-example-test": {
       "passed": 6,
-      "startedAt": "2026-12-26T02:12:53.487Z",
+      "startedAt": "2026-12-26T02:19:08.259Z",
       "total": 6
     }
   },
-  "shipped_sha256": "d5e41893d33b9f593614eea41f20d21f4a90fce49176cfbc0bbf171d95e309db",
+  "shipped_sha256": "dec21f7d642933d336ecf39e76f6538894b710dd45200f258702a546facca777",
   "waived": null
 }
