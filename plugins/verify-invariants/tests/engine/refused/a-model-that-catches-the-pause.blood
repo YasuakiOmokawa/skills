@@ -1,0 +1,32 @@
+namespace model
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Key { Account, Welcomes }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Row { Present, Once, Twice }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Op { Register }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Rule { WelcomedOnce }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Change { WelcomeEveryone }
+
+pub fn contents(key: Key) -> Vec<Option<Row>> { [.None] }
+
+pub fn references(key: Key, row: Row) -> Vec<db.Reference> { [] }
+
+pub fn holds(rule: Rule, r: db.Rows, resting: bool) -> bool { r.row(.Welcomes) != .Some(.Twice) }
+
+pub fn versions() -> Vec<db.Version> {
+    [db.Version { changes: [.WelcomeEveryone], breaks: [.WelcomedOnce] }]
+}
+
+pub fn run(op: Op, mut t: db.Tx) fails { db.Paused } {
+    let created = try { t.insert("insert the account", .Account, .Present)?; true } catch { db.Paused { .. } => false }
+    if created || t.changed(.WelcomeEveryone) { t.record { mut r => r.put(.Welcomes, if r.row(.Welcomes) is .None { .Once } else { .Twice }) } }
+    t.commit()?
+}

@@ -1,0 +1,50 @@
+namespace model
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Key { Cache, Stock, Pending }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Row { Present }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Op { Purge, Warm }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Rule { NoWarmUpIsLeftPending }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Change { PurgeStockInTheSameStatement }
+
+pub fn contents(key: Key) -> Vec<Option<Row>> {
+    match key { .Pending => [.None], _ => [.Some(.Present)] }
+}
+
+pub fn references(key: Key, row: Row) -> Vec<db.Reference> { [] }
+
+pub fn holds(rule: Rule, r: db.Rows, resting: bool) -> bool {
+    !resting || r.row(.Pending) is .None
+}
+
+pub fn versions() -> Vec<db.Version> {
+    [db.Version { changes: [.PurgeStockInTheSameStatement], breaks: [.NoWarmUpIsLeftPending] }]
+}
+
+pub fn run(op: Op, mut t: db.Tx) fails { db.Paused } {
+    match op {
+        .Purge => {
+            let stock_too = t.changed(.PurgeStockInTheSameStatement)
+            t.lock("lock the cache", .Update) { key, _ => key == .Cache }?
+            t.delete("purge") { key, _ => key == .Cache || (stock_too && key == .Stock) }?
+            t.commit()?
+        },
+        .Warm => {
+            let _ = t.insert_if_absent("mark the warm-up pending", .Pending, .Present)?
+            t.commit()?
+            t.lock("lock the stock", .Update) { key, _ => key == .Stock }?
+            let _ = t.insert_if_absent("fill the cache", .Cache, .Present)?
+            t.commit()?
+            t.delete("clear pending") { key, _ => key == .Pending }?
+            t.commit()?
+        },
+    }
+}

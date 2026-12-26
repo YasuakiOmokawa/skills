@@ -1,0 +1,52 @@
+namespace model
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Key { Order, Cancellation, Job, Refund }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Row { Open, Cancelled, Present }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Op { Cancel, Work }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Rule { ACancelledOrderIsRefundedOrQueued }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Change { SendBeforeCommit }
+
+pub fn contents(key: Key) -> Vec<Option<Row>> {
+    match key { .Order => [.Some(.Open)], _ => [.None] }
+}
+
+pub fn references(key: Key, row: Row) -> Vec<db.Reference> { [] }
+
+pub fn holds(rule: Rule, r: db.Rows, resting: bool) -> bool {
+    !resting || r.row(.Order) != .Some(.Cancelled) || r.row(.Refund) is .Some(_) || r.row(.Job) is .Some(_)
+}
+
+pub fn versions() -> Vec<db.Version> {
+    [db.Version { changes: [.SendBeforeCommit], breaks: [.ACancelledOrderIsRefundedOrQueued] }]
+}
+
+pub fn run(op: Op, mut t: db.Tx) fails { db.Paused } {
+    match op {
+        .Cancel => {
+            let changed = t.update("cancel the order", { key, row => key == .Order && row == .Open }, { _ => .Cancelled })?
+            t.require(changed.any())?
+            t.record { mut r => r.put(.Cancellation, .Present) }
+            if t.changed(.SendBeforeCommit) { t.outside("send the refund job") { mut r => r.put(.Job, .Present) }? }
+            t.commit()?
+            if !t.changed(.SendBeforeCommit) { t.outside("send the refund job") { mut r => r.put(.Job, .Present) }? }
+        },
+        .Work => {
+            t.check("a job was delivered") { r => r.row(.Job) is .Some(_) }?
+            let cancelled = t.list("find the cancellation") { key, _ => key == .Cancellation }?
+            if cancelled.any() {
+                let _ = t.insert_if_absent("refund", .Refund, .Present)?
+                t.commit()?
+            }
+            t.outside("acknowledge the job") { mut r => r.remove(.Job) }?
+        },
+    }
+}

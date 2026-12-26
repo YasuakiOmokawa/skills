@@ -1,0 +1,47 @@
+namespace model
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Key { Team, Member }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Row { Open, Closed, Present }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Op { Join, Close }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Rule { AClosedTeamIsEmpty }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Change { LockTheTeamIdInstead }
+
+pub fn contents(key: Key) -> Vec<Option<Row>> {
+    match key { .Team => [.Some(.Open), .Some(.Closed)], .Member => [.None, .Some(.Present)] }
+}
+
+pub fn references(key: Key, row: Row) -> Vec<db.Reference> { [] }
+
+pub fn holds(rule: Rule, r: db.Rows, resting: bool) -> bool {
+    r.row(.Team) != .Some(.Closed) || r.row(.Member) is .None
+}
+
+pub fn versions() -> Vec<db.Version> {
+    [db.Version { changes: [.LockTheTeamIdInstead], breaks: [.AClosedTeamIsEmpty] }]
+}
+
+pub fn run(op: Op, mut t: db.Tx) fails { db.Paused } {
+    match op {
+        .Join => {
+            if t.changed(.LockTheTeamIdInstead) { t.advisory("lock the team id", .Team)? } else { t.lock("lock the team", .Share) { key, _ => key == .Team }? }
+            t.check("the team is open") { r => r.row(.Team) == .Some(.Open) }?
+            let _ = t.insert_if_absent("add the member", .Member, .Present)?
+            t.commit()?
+        },
+        .Close => {
+            t.lock("lock the team", .NoKeyUpdate) { key, _ => key == .Team }?
+            t.check("no members") { r => r.row(.Member) is .None }?
+            t.update("close the team", { key, _ => key == .Team }, { _ => .Closed })?
+            t.commit()?
+        },
+    }
+}

@@ -1,0 +1,59 @@
+namespace model
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Key { Token, Started, Finished, Report }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Row { Present }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Op { Revoke, Rotate, Audit }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Rule { NoLiveTokenIsReportedRevoked }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Change { DropRotationLock }
+
+pub fn contents(key: Key) -> Vec<Option<Row>> {
+    match key { .Token => [.Some(.Present)], _ => [.None] }
+}
+
+pub fn references(key: Key, row: Row) -> Vec<db.Reference> { [] }
+
+pub fn holds(rule: Rule, r: db.Rows, resting: bool) -> bool {
+    r.row(.Report) is .None || r.row(.Token) is .None
+}
+
+pub fn versions() -> Vec<db.Version> {
+    [db.Version { changes: [.DropRotationLock], breaks: [.NoLiveTokenIsReportedRevoked] }]
+}
+
+pub fn run(op: Op, mut t: db.Tx) fails { db.Paused } {
+    match op {
+        .Revoke => {
+            let _ = t.insert_if_absent("mark the revocation started", .Started, .Present)?
+            t.commit()?
+            t.advisory("lock the rotation", .Token)?
+            t.delete("delete the token") { key, _ => key == .Token }?
+            let _ = t.insert_if_absent("mark the revocation finished", .Finished, .Present)?
+            t.commit()?
+        },
+        .Rotate => {
+            if !t.changed(.DropRotationLock) { t.advisory("lock the rotation", .Token)? }
+            let old = t.delete("delete the old token") { key, _ => key == .Token }?
+            t.require(old.any())?
+            t.insert("insert the new token", .Token, .Present)?
+            t.commit()?
+        },
+        .Audit => {
+            let started = t.list("has a revocation started") { key, _ => key == .Started }?
+            t.require(!started.any())?
+            let finished = t.list("has the revocation finished") { key, _ => key == .Finished }?
+            if finished.any() {
+                let _ = t.insert_if_absent("report that every token is revoked", .Report, .Present)?
+                t.commit()?
+            }
+        },
+    }
+}

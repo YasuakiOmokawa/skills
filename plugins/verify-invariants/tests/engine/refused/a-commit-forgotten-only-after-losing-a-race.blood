@@ -1,0 +1,45 @@
+namespace model
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Worker { A, B }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Key { Job, Mail { by: Worker } }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Row { Open, Done, Sent }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Op { Run { worker: Worker } }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Rule { OneMailPerJob }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Change { CommitTheMailFirst }
+
+pub fn contents(key: Key) -> Vec<Option<Row>> {
+    match key { .Job => [.Some(.Open)], _ => [.None] }
+}
+
+pub fn references(key: Key, row: Row) -> Vec<db.Reference> { [] }
+
+pub fn holds(rule: Rule, r: db.Rows, resting: bool) -> bool {
+    r.find({ key, _ => key != .Job }).len() <= 1
+}
+
+pub fn versions() -> Vec<db.Version> {
+    [db.Version { changes: [.CommitTheMailFirst], breaks: [.OneMailPerJob] }]
+}
+
+pub fn run(op: Op, mut t: db.Tx) fails { db.Paused } {
+    match op {
+        .Run { worker } => {
+            t.check("the job is open") { r => r.row(.Job) == .Some(.Open) }?
+            t.insert("write the mail", .Mail { by: worker }, .Sent)?
+            if t.changed(.CommitTheMailFirst) { t.commit()? }
+            let won = t.update("finish the job", { key, row => key == .Job && row == .Open }, { _ => .Done })?
+            if won.any() { t.commit()? }
+        },
+    }
+}

@@ -1,0 +1,47 @@
+namespace model
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Clerk { Ann, Bob }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Key { Left, Right, Running { clerk: Clerk } }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Row { Open, Closed, Present }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Op { CloseBoth { clerk: Clerk } }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Rule { NoRunIsLeftHalfDone }
+
+@derive(Copy, Eq, Ord, Hash, Show, db.Finite)
+pub enum Change { SkipTheOrderedLock }
+
+pub fn contents(key: Key) -> Vec<Option<Row>> {
+    match key { .Left | .Right => [.Some(.Open)], .Running { .. } => [.None] }
+}
+
+pub fn references(key: Key, row: Row) -> Vec<db.Reference> { [] }
+
+pub fn holds(rule: Rule, r: db.Rows, resting: bool) -> bool {
+    !resting || !r.find({ key, _ => key is .Running { .. } }).any()
+}
+
+pub fn versions() -> Vec<db.Version> {
+    [db.Version { changes: [.SkipTheOrderedLock], breaks: [.NoRunIsLeftHalfDone] }]
+}
+
+pub fn run(op: Op, mut t: db.Tx) fails { db.Paused } {
+    match op {
+        .CloseBoth { clerk } => {
+            t.insert("mark the run started", .Running { clerk }, .Present)?
+            t.commit()?
+            if !t.changed(.SkipTheOrderedLock) { t.lock("lock both rows in key order", .Update) { key, _ => key == .Left || key == .Right }? }
+            t.update("close both rows", { key, _ => key == .Left || key == .Right }, { _ => .Closed })?
+            t.commit()?
+            t.delete("clear the mark") { key, _ => key == .Running { clerk } }?
+            t.commit()?
+        },
+    }
+}
