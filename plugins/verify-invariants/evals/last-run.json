@@ -2,25 +2,35 @@
   "cases": {
     "01-property-finds-lost-remainder": {
       "passed": 15,
-      "startedAt": "2026-12-26T05:34:13.132Z",
+      "startedAt": "2026-12-27T00:44:12.841Z",
       "total": 15
     },
     "02-neg-add-example-test": {
       "passed": 6,
-      "startedAt": "2026-12-26T05:34:13.132Z",
+      "startedAt": "2026-12-27T00:44:12.841Z",
       "total": 6
     },
     "03-ruby-operation-sequence": {
       "passed": 12,
-      "startedAt": "2026-12-26T05:34:13.132Z",
+      "startedAt": "2026-12-27T00:44:12.841Z",
       "total": 12
     },
     "04-checker-inside-a-dependency": {
       "passed": 15,
-      "startedAt": "2026-12-26T05:34:13.132Z",
+      "startedAt": "2026-12-27T00:44:12.841Z",
       "total": 15
+    },
+    "05-periodic-check": {
+      "passed": 21,
+      "startedAt": "2026-12-27T00:44:12.841Z",
+      "total": 21
+    },
+    "06-periodic-check-nothing-to-check": {
+      "passed": 9,
+      "startedAt": "2026-12-27T00:44:12.841Z",
+      "total": 9
     }
   },
-  "shipped_sha256": "070a248fe7fed310cbd5d2ded3219d1bcd00168ab291c49ef9e8711b4ff3c461",
+  "shipped_sha256": "c0f13f9126e96d586e8f393d708ed550bd23dd9d176368247fb339c012ed9fea",
   "waived": null
 }

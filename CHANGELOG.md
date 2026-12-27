@@ -5,6 +5,19 @@ All notable changes to omokawa-skills will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v26.2.0 - 2026-12-27
+
+### Added
+
+- **`verify-invariants` 2.2.0 の定期検査:** 「定期検査してください」と記録の場所だけを渡せば、前回の commit からの差分と、前回調べ残した条件を調べる。範囲、調べる順番、作業の場所、報告の形、次回へ渡すものは `references/periodic-check.md` に置いた。これまでは同じ指示を依頼文に毎回書いていて、全体を対象にするので「対象なし」で終わる条件が働かなかった。
+- **前回の反例の確認:** 前回のテストの patch を今の commit に当てて流し、直ったかどうかを報告する。まだリポジトリに無いテストは、次回の patch へ引き継ぐ。
+- **eval:** 定期検査の case (`05-periodic-check`) と、調べる対象が無い case (`06-periodic-check-nothing-to-check`) を足した。全 6 case を with だけで 3 run ずつ回し、どの case も 1.00 だった。without は回していない。前回の報告とテストを調べ終えるまで開かないことは、grader では測らず、3 run の記録を読んで確かめた。
+
+### Changed
+
+- **反例の報告:** 利用者に起きることと、起きやすさを付ける。
+- **禁止:** issue を作らない。既存のテストも、接続先を使い捨ての DB へ変えてから流す。実利用の 1 回で、全部のテストを流した時に、既に動いていたコンテナへ一時 DB を作った。
+
 ## v26.1.0 - 2026-12-26
 
 ### Changed
